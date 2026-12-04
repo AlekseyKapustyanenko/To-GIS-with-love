@@ -12,8 +12,9 @@ To GIS with love — патч 2GIS для часов.
   2) вшивает libbcroute.so (перехват линии маршрута и камеры движка, адреса — из профиля);
   3) вшивает наш код (модуль companion/render-dgis: мост маршрута BcRoute и трансляция карты движка на часы
      в процессе :bcrender) и прописывает его в манифест;
-  4) собирает APK и подписывает ключом keys/release.jks — тем же, что и приложение для часов (иначе Wear Data Layer
-     не свяжет телефон и часы).
+  4) вшивает приложение для часов, подписанное тем же ключом: 2GIS сам предложит поставить его на часы
+     (ADB по Wi‑Fi) и обновлять (по Bluetooth);
+  5) собирает APK и подписывает ключом keys/release.jks (одинаковая подпись нужна Wear Data Layer).
 Сам 2GIS в репозитории не хранится и не распространяется: каждый патчит APK, скачанный сам.
 
 Нужно: Java 17+, apktool (APKTOOL_JAR или .tools/apktool/apktool.jar), Android build-tools (zipalign, apksigner).
@@ -139,16 +140,32 @@ def build_kit(out):
     os.makedirs(out)
     comp = os.path.join(ROOT, "companion")
     gradlew = os.path.join(comp, "gradlew" + (".bat" if os.name == "nt" else ""))
-    run([gradlew, "-q", ":render-dgis:assembleRelease"], cwd=comp)
+    run([gradlew, "-q", ":render-dgis:assembleRelease", ":wear:assembleRelease"], cwd=comp)
     embed = os.path.join(comp, "render-dgis/build/outputs/apk/release/render-dgis-release.apk")
+    # приложение для часов (вшивается в 2GIS и переподписывается ключом пользователя при apply)
+    wear_dir = os.path.join(comp, "wear/build/outputs/apk/release")
+    shutil.copy(os.path.join(wear_dir, "wear-release.apk"), os.path.join(out, "wear.apk"))
+    import json
+    meta = json.load(open(os.path.join(wear_dir, "output-metadata.json")))["elements"][0]
+    open(os.path.join(out, "wear.properties"), "w").write(f"versionCode={meta['versionCode']}\nversionName={meta['versionName']}\n")
+    # нативные библиотеки зависимостей (ADB-клиент: conscrypt, spake2)
+    with zipfile.ZipFile(embed) as z:
+        for n in z.namelist():
+            if n.startswith("lib/") and n.endswith(".so"):
+                dst = os.path.join(out, "jni", *n.split("/")[1:])
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                open(dst, "wb").write(z.read(n))
     # smali храним zip-архивом: R8 даёт классам имена, различающиеся только регистром (Q и q), а набор может лежать
     # на ФС без учёта регистра (Windows/macOS) — распакованные файлы затёрли бы друг друга.
     with tempfile.TemporaryDirectory() as t:
         run([*apktool(), "d", "-f", "-r", "-o", os.path.join(t, "e"), embed])
         with zipfile.ZipFile(os.path.join(out, "smali.zip"), "w", zipfile.ZIP_DEFLATED) as z:
             for sd in glob.glob(os.path.join(t, "e", "smali*")):
-                for f in sorted(glob.glob(os.path.join(sd, "ru", "bettercompanion", "**", "*.smali"), recursive=True)):
-                    z.write(f, os.path.relpath(f, sd))
+                for f in sorted(glob.glob(os.path.join(sd, "**", "*.smali"), recursive=True)):
+                    rel = os.path.relpath(f, sd).replace(os.sep, "/")
+                    # AIDL движка ru.dublgis.car — родные классы 2GIS, наши копии не нужны
+                    if not rel.startswith("ru/dublgis/"):
+                        z.write(f, rel)
     for p in load_profiles():
         build_lib(p, os.path.join(out, "lib", p["app"]["version"], "libbcroute.so"))
     print("== набор готов")
@@ -174,6 +191,14 @@ SERVICES = '''
         <service android:exported="false" android:foregroundServiceType="specialUse" android:name="ru.bettercompanion.render.phone.RenderService" android:process=":bcrender">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Renders the 2GIS map for the paired watch"/>
         </service>
+        <activity android:exported="false" android:name="ru.bettercompanion.watchsetup.WatchSetupActivity" android:process=":bcrender" android:label="To GIS with love" android:taskAffinity="ru.bettercompanion.watchsetup" android:theme="@android:style/Theme.DeviceDefault.Light" android:windowSoftInputMode="adjustResize"/>
+        <!-- Ярлык «Часы · To GIS with love»: включается, только пока приложение на часах не установлено или устарело -->
+        <activity-alias android:enabled="false" android:exported="true" android:label="Часы · To GIS with love" android:name="ru.bettercompanion.watchsetup.Launcher" android:targetActivity="ru.bettercompanion.watchsetup.WatchSetupActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <service android:exported="true" android:name="ru.bettercompanion.render.phone.WatchListenerService" android:process=":bcrender">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
@@ -196,6 +221,16 @@ def patch_tree(d, p, kit):
     if not os.path.isfile(lib):
         die(f"в наборе нет {lib} — пересоберите: patch.py kit")
     shutil.copy(lib, os.path.join(d, "lib", "arm64-v8a", "libbcroute.so"))
+
+    for abi in os.listdir(os.path.join(kit, "jni")) if os.path.isdir(os.path.join(kit, "jni")) else []:
+        if os.path.isdir(os.path.join(d, "lib", abi)):
+            for so in glob.glob(os.path.join(kit, "jni", abi, "*.so")):
+                shutil.copy(so, os.path.join(d, "lib", abi))
+
+    # приложение для часов: 2GIS сам предложит установить/обновить его (WatchSetup)
+    assets = os.path.join(d, "assets", "tgwl"); os.makedirs(assets, exist_ok=True)
+    shutil.copy(os.path.join(kit, "wear.properties"), assets)
+    sign(os.path.join(kit, "wear.apk"), os.path.join(assets, "wear.apk"))
 
     # 2) наш код — в новый dex (smali_classesN)
     n = 2
@@ -273,7 +308,10 @@ def cmd_apply(a):
         built = os.path.join(t, "built.apk")
         run([*apktool(), "b", "-o", built, d])
         sign(built, out)
+        wear_out = re.sub(r"\.apk$", "", out) + "-wear.apk"
+        shutil.copy(os.path.join(d, "assets", "tgwl", "wear.apk"), wear_out)
     print("== готово:", out)
+    print("   приложение для часов (тот же ключ; 2GIS и сам предложит его установить):", wear_out)
 
 
 def cmd_info(a):

@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Самообновление: новую версию присылает пропатченный 2GIS по Bluetooth -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".App"
@@ -54,5 +56,19 @@
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/r" />
             </intent-filter>
         </service>
+        <!-- Обновление по Bluetooth: APK каналом /tgwl/apk от пропатченного 2GIS -->
+        <service
+            android:name=".update.UpdateListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/tgwl" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".update.InstallActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="ru.bettercompanion.update" />
     </application>
 </manifest>

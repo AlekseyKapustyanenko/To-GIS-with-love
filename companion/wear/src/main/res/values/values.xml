@@ -7,6 +7,8 @@
     <string-array name="android_wear_capabilities" translatable="false">
         <item>verify_remote_2gis_wear_app</item>
         <item>better_companion_v4</item>
+        <!-- Версия приложения для телефона: «установить / обновить» (tgwl_ver_<versionCode>, из build.gradle.kts) -->
+        <item>@string/tgwl_ver</item>
     </string-array>
 
     <style name="AppTheme" parent="@android:style/Theme.DeviceDefault">

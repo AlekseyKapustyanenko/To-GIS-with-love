@@ -34,6 +34,10 @@ public final class BcRoute {
         if (engine) return;
         main = new Handler(Looper.getMainLooper());
         main.postDelayed(resend, 30_000);
+        // Только основной процесс: нет ли на часах нашего приложения / не устарело ли оно (уведомление «Установить»)
+        if (c.getPackageName().equals(proc)) {
+            try { ru.bettercompanion.watchsetup.WatchSetup.schedule(ctx); } catch (Throwable t) { Log.w(TAG, "watch setup: " + t); }
+        }
     }
 
     /** Из натива, любой поток. Пустой массив — маршрута больше нет. */

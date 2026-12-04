@@ -437,3 +437,15 @@ JSON манёвра — это просто extras интента навигац
 Вместо них: Material Symbols (Apache-2.0) + свои круговые развязки — генерирует `tools/icons/gen_icons.py` в `res/drawable/ic_m_*`/`ic_ring_*`;
 значки линий метро (Москва, Петербург, Киев) рисуются кодом цветом линии; сопоставление ключей — `ManeuverIcons.kt`, неизвестный ключ → стрелка навигации.
 Иконка приложения — адаптивная (синий фон + стрелка). Отладка: `--es icon <ключ>` показывает панель манёвра.
+
+### 7.11 Установка и обновление приложения на часах из 2GIS (эмулятор, 2026-12-04)
+- Встроенная установка компаньона (APK часов внутри телефонного APK) работала только в Android Wear 1.x; с Wear OS 2.0 её нет.
+- **Установка:** `patch.py` вшивает в 2GIS `assets/tgwl/wear.apk` (подписан тем же ключом) и `wear.properties`. Код — `companion/render-dgis/.../watchsetup`:
+  - `WatchSetup` (основной процесс, через 20 с после старта): `NodeClient.connectedNodes` + capability `tgwl_ver_<versionCode>` (объявляет приложение на часах, `resValue` в `wear/build.gradle.kts`) → уведомление «Установить/Обновить», ярлык-alias `ru.bettercompanion.watchsetup.Launcher` (включается, только пока есть что ставить);
+  - `WatchSetupActivity` (процесс `:bcrender`): ADB по Wi‑Fi через libadb-android (+Conscrypt для TLS 1.3, spake2 для сопряжения по коду). Ключ телефона и самоподписанный X.509 (`SelfSignedCert`, без BouncyCastle) — `files/tgwl-adb`. Установка — поток в `exec:cmd package install -r -S <size>`; при `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (оригинальный компаньон) — `pm uninstall` и повтор;
+  - после установки по ADB: `appops set … REQUEST_INSTALL_PACKAGES allow` (на Wear OS нет экрана «Установка неизвестных приложений» — `ACTION_MANAGE_UNKNOWN_APP_SOURCES` открывает просто главные настройки) и `pm grant` геопозиции/уведомлений.
+- **Обновление по Bluetooth:** телефон шлёт APK каналом `/tgwl/apk` (ChannelClient), часы (`update/UpdateListenerService`) принимают файл и открывают `InstallActivity` → PackageInstaller session → системный диалог «Обновить». Статус PENDING_USER_ACTION приходит дважды — второй игнорируется.
+- **Проверено на эмуляторах:** установка с нуля (телефон → `10.0.2.2:5557`, ADB-порт эмулятора часов без сопряжения, RSA-авторизация) — Success, разрешения выданы; обновление 1003 → 1004 по Bluetooth с подтверждением на часах.
+- **Не проверено:** сопряжение по коду (TLS) — порт сопряжения эмулятора часов недоступен из эмулятора телефона; проверить на Galaxy Watch 5.
+- Попутно: эмулятор часов «завис» (ANR system) — отсюда чёрные скриншоты и неработающие нажатия; `adb reboot` + заново `adb reverse tcp:5601 tcp:5601`.
+- Набор `patch.py kit` теперь включает весь наш dex (кроме AIDL `ru.dublgis.car`), `jni/<abi>/*.so` зависимостей и `wear.apk`.

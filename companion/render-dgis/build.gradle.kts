@@ -39,6 +39,9 @@ android {
 dependencies {
     implementation(project(":render-common"))
     compileOnly("com.google.android.gms:play-services-wearable:18.2.0")
+    // Установка приложения на часы по ADB через Wi‑Fi (Apache-2.0) + TLS 1.3 для сопряжения по коду (Apache-2.0)
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
 }
 
 val phoneSrc by tasks.registering(Sync::class) {
