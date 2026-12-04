@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">To GIS with love · гибрид</string>
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>bc_render_watch</item>
+    </string-array>
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSwipeToDismiss">false</item>
+    </style>
+    <color name="launcher_bg">#1E6FF0</color>
+</resources>

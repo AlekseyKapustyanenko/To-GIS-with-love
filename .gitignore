@@ -1,0 +1,35 @@
+# Ничего из 2GIS в репозиторий не попадает: ни APK, ни декомпиляция, ни пропатченная сборка.
+/sources/
+/work/
+/wear-apktool/
+*.apk
+*.aab
+*.idsig
+/wear-jadx.log
+/out/
+
+# Ключи подписи — у каждого свои (patcher/patch.py создаёт keys/release.jks). Делайте бэкап отдельно.
+/keys/
+*.jks
+*.keystore
+
+# Инструменты и сборка
+/.tools/
+/.tools-win/
+/patcher/build/
+__pycache__/
+companion/.gradle/
+companion/local.properties
+companion/build/
+companion/*/build/
+.idea/
+*.iml
+.DS_Store
+
+# Скриншоты и видео с картами 2GIS (рабочие материалы DEVLOG)
+/docs/img/
+/docs/video/
+
+# Локальная конфигурация sandbox
+/sbxenv.yaml
+companion/.kotlin/

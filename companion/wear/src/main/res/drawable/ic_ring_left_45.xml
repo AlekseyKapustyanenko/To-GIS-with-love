@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Круговое движение (правостороннее движение): left 45°. Нарисовано tools/icons/gen_icons.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp" android:height="36dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:strokeColor="#66FFFFFF" android:strokeWidth="3" android:pathData="M15.5,21.0 a8.5,8.5 0 1,0 17.0,0 a8.5,8.5 0 1,0 -17.0,0" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M24,46 L24,29.50 A8.5,8.5 0 0,1 17.99,27.01 L13.04,31.96" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="1.5"
+        android:strokeLineJoin="round" android:pathData="M8.80,36.20 L9.86,27.36 L17.64,35.14 Z" />
+</vector>

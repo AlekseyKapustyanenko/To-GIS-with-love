@@ -1,0 +1,60 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: apktool
+        run: |
+          mkdir -p .tools/apktool
+          curl -sSL -o .tools/apktool/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+
+      # Временный ключ только для CI: пользователи переподписывают оба APK своим ключом (patch.py sign).
+      - name: CI signing key
+        run: |
+          mkdir -p keys
+          keytool -genkeypair -keystore keys/release.jks -alias bc -keyalg RSA -keysize 2048 -validity 365 \
+            -storepass bettercompanion -keypass bettercompanion -dname "CN=CI build"
+
+      - name: Watch app
+        working-directory: companion
+        run: ./gradlew --no-daemon -q :wear:assembleRelease
+
+      - name: Patch kit (our code + libbcroute.so per profile)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: python3 patcher/patch.py kit
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp companion/wear/build/outputs/apk/release/wear-release.apk dist/to-gis-with-love-wear.apk
+          zip -r dist/to-gis-with-love-patcher.zip patcher/patch.py patcher/profiles patcher/build/kit README.md LICENSE docs/PORTING.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: to-gis-with-love
+          path: dist/
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

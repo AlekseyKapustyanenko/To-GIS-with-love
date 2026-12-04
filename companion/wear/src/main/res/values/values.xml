@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">To GIS with love</string>
+    <color name="launcher_bg">#1E6FF0</color>
+
+    <!-- 2GIS на телефоне ищет часы с этой capability, чтобы включить трансляцию навигации. -->
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>verify_remote_2gis_wear_app</item>
+        <item>better_companion_v4</item>
+    </string-array>
+
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowBackground">@android:color/black</item>
+        <!-- Свайп слева = прокрутка карты, а не закрытие приложения. Выход — кнопкой "назад". -->
+        <item name="android:windowSwipeToDismiss">false</item>
+    </style>
+</resources>

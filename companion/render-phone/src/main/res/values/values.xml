@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">To GIS with love · телефон</string>
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>bc_render_phone</item>
+    </string-array>
+    <color name="launcher_bg">#1E6FF0</color>
+</resources>
