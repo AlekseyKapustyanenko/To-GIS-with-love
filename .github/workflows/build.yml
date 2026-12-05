@@ -54,6 +54,19 @@ jobs:
           mkdir -p dist
           cp companion/wear/build/outputs/apk/release/wear-release.apk dist/to-gis-with-love-wear.apk
           cp patcher/build/to-gis-with-love.rvp dist/
+          # Описание патча для ReVanced Manager («Добавить патчи» → «Ввести URL»): ссылка на
+          # releases/latest/download/to-gis-with-love.json всегда ведёт на последний релиз
+          python3 - <<'PY'
+          import json, os, datetime
+          ver = dict(l.strip().split("=", 1) for l in open("patcher/build/kit/wear.properties") if "=" in l)["versionName"]
+          repo, tag = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"]
+          json.dump({
+              "version": ver,
+              "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
+              "description": "To GIS with love " + ver,
+              "download_url": f"https://github.com/{repo}/releases/download/{tag}/to-gis-with-love.rvp",
+          }, open("dist/to-gis-with-love.json", "w"), ensure_ascii=False, indent=2)
+          PY
           zip -r dist/to-gis-with-love-patcher.zip patcher/patch.py patcher/locate.py patcher/manifest-additions.xml \
             patcher/profiles patcher/build/kit patcher/build/to-gis-with-love.rvp README.md LICENSE docs/PORTING.md
 

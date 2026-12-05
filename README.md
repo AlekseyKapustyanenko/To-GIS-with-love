@@ -79,9 +79,11 @@ python3 patcher/patch.py apply --revanced 2GIS.apk -o 2GIS-tgwl.apk
 
 ### Через ReVanced Manager на телефоне — без компьютера
 
-1. Поставьте [ReVanced Manager](https://revanced.app) (проверено на 2.6.0) и скачайте на телефон
-   `to-gis-with-love.rvp` из Releases и полный APK 2GIS.
-2. Patches → Add patches → Select from storage → `to-gis-with-love.rvp`.
+1. Поставьте [ReVanced Manager](https://revanced.app) (проверено на 2.6.0) и скачайте на телефон полный APK 2GIS.
+2. Patches → Add patches → Enter URL →
+   `https://github.com/AlekseyKapustyanenko/To-GIS-with-love/releases/latest/download/to-gis-with-love.json`.
+   Так Manager сам будет получать новые версии патча. Можно и файлом: Select from storage →
+   `to-gis-with-love.rvp` из Releases.
 3. Apps → Select from storage → APK 2GIS → Patch → Install. Оригинальный 2GIS сначала удалите (подпись другая).
 4. Приложение для часов поставит сам 2GIS — как в шаге 5 выше.
 
