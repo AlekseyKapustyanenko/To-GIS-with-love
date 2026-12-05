@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
 
+# contents: write — чтобы шаг Release мог создать релиз по тегу v*
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
