@@ -18,10 +18,9 @@ private object Res
 private fun res(path: String): InputStream =
     Res::class.java.getResourceAsStream("/tgwl/$path") ?: throw PatchException("в .rvp нет tgwl/$path")
 private fun resNames(): List<String> =
-    // Список файлов в tgwl/ (ресурсы лежат в нашем же .rvp — читаем его оглавление)
-    java.util.jar.JarFile(File(Res::class.java.protectionDomain.codeSource.location.toURI())).use { jar ->
-        jar.entries().toList().map { it.name }.filter { it.startsWith("tgwl/") && !it.endsWith("/") }.map { it.removePrefix("tgwl/") }
-    }
+    // Список файлов в tgwl/ пишется при сборке: на Android (ReVanced Manager) у DexClassLoader нет пути к .rvp,
+    // и прочитать его оглавление нельзя
+    res("index.txt").bufferedReader().readLines().filter { it.isNotBlank() }
 
 /** Опция объявлена отдельно: CLI и Manager задают опции только именованному патчу, а читает её зависимость. */
 private val wearApkOption = stringOption(

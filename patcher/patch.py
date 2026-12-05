@@ -191,6 +191,14 @@ def build_rvp(kit, out=RVP):
     run([gradlew, "-q", "-p", os.path.join(ROOT, "revanced"), f"-PrevancedCli={cli}", f"-Pkit={os.path.abspath(kit)}", "jar"])
     os.makedirs(os.path.dirname(out), exist_ok=True)
     shutil.copy(os.path.join(ROOT, "revanced", "build", "libs", "to-gis-with-love.rvp"), out)
+    # ReVanced Manager на телефоне грузит патчи из dex, а не из .class: кладём рядом classes.dex (как плагин ReVanced)
+    with tempfile.TemporaryDirectory() as t:
+        lib = [a for p in sorted(glob.glob(os.path.join(sdk_dir(), "platforms", "android-*", "android.jar")))[-1:]
+               for a in ("--lib", p)]
+        jar = shutil.copy(out, os.path.join(t, "patch.jar"))  # d8 судит о типе входа по расширению
+        run([build_tool("d8"), "--release", "--min-api", "26", *lib, "--classpath", cli, "--output", t, jar])
+        with zipfile.ZipFile(out, "a") as z:
+            z.write(os.path.join(t, "classes.dex"), "classes.dex")
     print("== патч готов:", out)
 
 
@@ -313,6 +321,21 @@ def sign(src, dst):
     print("".join(l + "\n" for l in out.splitlines() if "SHA-256" in l), end="")
 
 
+def export_bks(out):
+    """Тот же ключ в формате BKS — для импорта в ReVanced Manager (Настройки → Import & export → Keystore)."""
+    ks, pw, alias = keystore()
+    if os.path.exists(out):
+        die(f"{out} уже существует")
+    # BouncyCastle (провайдер BKS) есть внутри revanced-cli; пароль передаём через окружение, не в командной строке
+    run(["keytool", "-importkeystore", "-srckeystore", ks, "-srcalias", alias, "-destkeystore", out,
+         "-deststoretype", "BKS", "-destalias", alias, "-providerpath", revanced_cli(),
+         "-providerclass", "org.bouncycastle.jce.provider.BouncyCastleProvider", "-noprompt",
+         "-srcstorepass:env", "TGWL_KP", "-srckeypass:env", "TGWL_KP",
+         "-deststorepass:env", "TGWL_KP", "-destkeypass:env", "TGWL_KP"], env={**os.environ, "TGWL_KP": pw})
+    print(f"== {out}: импортируйте его в ReVanced Manager, имя (alias) «{alias}», пароль — как у {os.path.basename(ks)}.\n"
+          "   Это копия вашего закрытого ключа: не публикуйте её и удалите с телефона после импорта.")
+
+
 # ------------------------------------------------------------------ команды
 
 def cmd_apply(a):
@@ -376,6 +399,8 @@ def main():
     s = sub.add_parser("rvp"); s.add_argument("--kit", default=DEFAULT_KIT); s.add_argument("--out", default=RVP)
     s.set_defaults(f=lambda a: build_rvp(a.kit, a.out))
     s = sub.add_parser("sign"); s.add_argument("src"); s.add_argument("dst"); s.set_defaults(f=lambda a: sign(a.src, a.dst))
+    s = sub.add_parser("bks", help="ключ подписи в формате для ReVanced Manager")
+    s.add_argument("-o", "--out", default=os.path.join(ROOT, "keys", "release.bks")); s.set_defaults(f=lambda a: export_bks(a.out))
     s = sub.add_parser("info"); s.add_argument("apk"); s.add_argument("--deep", action="store_true"); s.set_defaults(f=cmd_info)
     a = ap.parse_args()
     try:
