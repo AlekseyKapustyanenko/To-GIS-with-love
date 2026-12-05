@@ -26,6 +26,8 @@ class PhoneMapController(private val activity: Activity, val view: FrameView) {
     var onFollowChanged: (follow: Boolean) -> Unit = {}
     /** Долгий тап; по умолчанию — вернуть карту к себе. */
     var onLongPress: (() -> Unit)? = null
+    /** Двойной тап; не задан — приблизить. */
+    var onDoubleTap: (() -> Unit)? = null
 
     private val h = Handler(Looper.getMainLooper())
     private var gestureId = 0
@@ -135,7 +137,7 @@ class PhoneMapController(private val activity: Activity, val view: FrameView) {
                 Link.send(activity, P.FLING, P.csv(v[0], v[1]))
                 return true
             }
-            override fun onDoubleTap(e: MotionEvent): Boolean { scale(e.x, e.y, 2f); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean { onDoubleTap?.invoke() ?: scale(e.x, e.y, 2f); return true }
             override fun onLongPress(e: MotionEvent) {
                 onLongPress?.invoke() ?: recenter()
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)

@@ -109,10 +109,12 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         setContentView(buildUi())
         map.onFollowChanged = { updateLocate() }
         map.onLongPress = { toggleRotation() }
+        map.onDoubleTap = { findMe() }
         locate.setOnClickListener { showMenu(true) }
         phone = PhoneMapController(this, frame)
         phone.onFollowChanged = { f -> phoneFollow = f; updateLocate() }
         phone.onLongPress = { toggleRotation() }
+        phone.onDoubleTap = { findMe() }
         setRotation(prefs.getBoolean("rotate", true))
         onBackPressedDispatcher.addCallback(this, menuBack)
         phone.onMessage = { text, tappable ->

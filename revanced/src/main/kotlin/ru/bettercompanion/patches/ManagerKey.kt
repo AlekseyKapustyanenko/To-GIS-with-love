@@ -1,50 +1,43 @@
 package ru.bettercompanion.patches
 
-import com.android.apksig.ApkSigner
+import app.revanced.library.ApkUtils
 import java.io.File
-import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.cert.X509Certificate
+import java.util.logging.Logger
 
 /**
  * Ключ подписи ReVanced Manager. Патч выполняется внутри Manager (в его процессе или в отдельном с тем же uid),
- * поэтому может прочитать его хранилище и подписать им приложение для часов — тем же ключом, которым Manager
- * подпишет 2GIS. Тогда ПК не нужен вовсе.
+ * поэтому может подписать приложение для часов тем же ключом, которым Manager подпишет 2GIS. Тогда ПК не нужен.
  *
- * Manager (проверено на 2.6.0): хранилище BKS `<данные>/app_signing/manager.keystore`, имя и пароль ключа — в
+ * Manager (проверено на 2.6.0): хранилище `<данные>/app_signing/manager.keystore`, имя и пароль ключа — в
  * DataStore `<данные>/files/datastore/settings.preferences_pb` (`keystore_alias`, `keystore_pass`), по умолчанию
- * оба «ReVanced».
+ * оба «ReVanced». Подписываем той же функцией revanced-library, что и Manager: при первом патче хранилища ещё нет
+ * (Manager создаёт его при подписи), и она создаёт его так же, как создал бы Manager.
  */
-internal class ManagerKey private constructor(private val key: PrivateKey, private val chain: List<X509Certificate>) {
+internal class ManagerKey private constructor(private val details: ApkUtils.KeyStoreDetails) {
 
-    fun sign(input: File, output: File) {
-        val signer = ApkSigner.SignerConfig.Builder("BC", key, chain).build()
-        ApkSigner.Builder(listOf(signer)).setInputApk(input).setOutputApk(output)
-            .setV1SigningEnabled(true).setV2SigningEnabled(true).setV3SigningEnabled(true)
-            .build().sign()
-    }
+    fun sign(input: File, output: File) = ApkUtils.signApk(input, output, details.alias, details)
 
     companion object {
         private const val DEFAULT = "ReVanced"
+        private val log = Logger.getLogger("To GIS with love")
 
         /** [anyPatchFile] — любой файл в рабочем каталоге патча: Manager держит его внутри своих данных. */
         fun find(anyPatchFile: File): ManagerKey? {
+            // getDir("signing") Manager создаёт при запуске, сам файл хранилища — при первой подписи
             val data = generateSequence(anyPatchFile.absoluteFile) { it.parentFile }
-                .firstOrNull { File(it, "app_signing/manager.keystore").isFile } ?: return null
+                .firstOrNull { File(it, "app_signing").isDirectory && File(it, "files").isDirectory }
+            if (data == null) {
+                log.info("Ключ ReVanced Manager не найден (патч не в Manager?) — приложение для часов не вшивается")
+                return null
+            }
             val prefs = File(data, "files/datastore/settings.preferences_pb").takeIf { it.isFile }
                 ?.let { runCatching { stringPrefs(it.readBytes()) }.getOrNull() } ?: emptyMap()
             val alias = prefs["keystore_alias"] ?: DEFAULT
-            val pass = (prefs["keystore_pass"] ?: DEFAULT).toCharArray()
-            val ks = bks().apply { File(data, "app_signing/manager.keystore").inputStream().use { load(it, null) } }
-            val key = ks.getKey(alias, pass) as? PrivateKey ?: return null
-            val chain = ks.getCertificateChain(alias)?.map { it as X509Certificate } ?: return null
-            return ManagerKey(key, chain)
-        }
-
-        private fun bks(): KeyStore = runCatching { KeyStore.getInstance("BKS") }.getOrElse {
-            val bc = Class.forName("org.bouncycastle.jce.provider.BouncyCastleProvider")
-                .getDeclaredConstructor().newInstance() as java.security.Provider
-            KeyStore.getInstance("BKS", bc)
+            val pass = prefs["keystore_pass"] ?: DEFAULT
+            val ks = File(data, "app_signing/manager.keystore")
+            log.info("Приложение для часов подписывается ключом ReVanced Manager «$alias»" +
+                if (ks.isFile) "" else " (хранилища ещё нет — создаётся, как это сделал бы Manager)")
+            return ManagerKey(ApkUtils.KeyStoreDetails(ks, null, alias, pass))
         }
 
         /** Строковые значения из Preferences DataStore: PreferenceMap{1: map<string, Value{5: string}>}. */

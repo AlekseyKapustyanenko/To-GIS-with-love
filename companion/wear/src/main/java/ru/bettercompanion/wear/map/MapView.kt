@@ -81,6 +81,8 @@ class MapView(context: Context) : View(context) {
     /** Доля видимых тайлов, которых нет ни в памяти, ни в запасных уровнях (последний кадр). */
     @Volatile var missingRatio = 0f; private set
     var onLongPress: (() -> Unit)? = null
+    /** Двойной тап; не задан — приблизить. */
+    var onDoubleTap: (() -> Unit)? = null
 
     // ---------- оверлеи ----------
     private var route: List<WorldPoint> = emptyList()
@@ -133,7 +135,7 @@ class MapView(context: Context) : View(context) {
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            zoomBy(1.0); return true
+            onDoubleTap?.invoke() ?: zoomBy(1.0); return true
         }
 
         override fun onLongPress(e: MotionEvent) {

@@ -60,8 +60,13 @@ private val filesAndManifestPatch = resourcePatch {
             try {
                 res("wear.apk").use { i -> unsigned.outputStream().use { i.copyTo(it) } }
                 key.sign(unsigned, wearDst)
+                wearDst
+            } catch (e: Exception) {
+                // 2GIS всё равно пропатчится, просто без установки приложения на часы из него
+                java.util.logging.Logger.getLogger("To GIS with love").warning("приложение для часов не подписано: $e")
+                wearDst.delete()
+                null
             } finally { unsigned.delete() }
-            wearDst
         }
         if (wear != null) {
             res("wear.properties").use { i -> get("assets/tgwl/wear.properties", false).outputStream().use { i.copyTo(it) } }
