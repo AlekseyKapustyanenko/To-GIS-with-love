@@ -225,8 +225,10 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         locate.setTextColor(if (follow) Color.rgb(0x50, 0x50, 0x55) else Color.rgb(0x1E, 0x6F, 0xF0))
     }
 
+    /** «Найти меня»: к позиции и к масштабу, с которым карта открывается (несколько кварталов). */
     private fun findMe() {
-        if (mode == Mode.PHONE) phone.recenter() // движок сам вернёт камеру к позиции
+        if (mode == Mode.PHONE) phone.recenter(resetZoom = true) // движок сам вернёт камеру к позиции
+        else map.flyHome(DEFAULT_ZOOM)
         map.follow = true
         updateLocate()
     }
@@ -473,6 +475,8 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
 
     companion object {
         private const val TAG = "BC/MainActivity"
+        /** Масштаб «несколько кварталов» тайловой карты: с ним она открывается, к нему возвращает «Найти меня». */
+        private const val DEFAULT_ZOOM = 15.0
 
         fun launch(context: Context) {
             try {

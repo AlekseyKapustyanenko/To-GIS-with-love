@@ -20,6 +20,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
+import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -62,7 +63,8 @@ class MapView(context: Context) : View(context) {
     var follow = true
         set(value) {
             field = value
-            if (value) me?.let { animateCenterTo(it) }
+            if (value && fly == null) me?.let { animateCenterTo(it) }
+            if (!value) fly = null
             updateTargetRotation()
             onFollowChanged?.invoke(value)
             invalidate()
@@ -93,6 +95,12 @@ class MapView(context: Context) : View(context) {
     private var animStart = 0L
     private var animating = false
 
+    // ---------- «домой»: к позиции и к масштабу одной анимацией ----------
+    /** [peakZoom] — масштаб, на котором едем; ниже обоих концов, если ехать далеко. */
+    private class Fly(val fromX: Double, val fromY: Double, val fromZoom: Double, val toZoom: Double,
+                      val peakZoom: Double, val start: Long)
+    private var fly: Fly? = null
+
     // ---------- рисование ----------
     private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val src = Rect()
@@ -120,6 +128,7 @@ class MapView(context: Context) : View(context) {
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
+            // fly не отменяем: onDown приходит и вторым касанием двойного тапа, который его запускает
             scroller.forceFinished(true); return true
         }
 
@@ -146,6 +155,7 @@ class MapView(context: Context) : View(context) {
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
             val dz = ln(d.scaleFactor.toDouble()) / ln(2.0)
+            fly = null
             zoom = (zoom + dz).coerceIn(minZoom, maxZoom); targetZoom = zoom
             invalidate(); return true
         }
@@ -163,7 +173,7 @@ class MapView(context: Context) : View(context) {
         me = p
         meBearing = bearing
         meAccuracyM = accuracyM
-        if (follow) animateCenterTo(p)
+        if (follow && fly == null) animateCenterTo(p)
         updateTargetRotation()
         invalidate()
     }
@@ -180,7 +190,31 @@ class MapView(context: Context) : View(context) {
         route = points; invalidate()
     }
 
+    /**
+     * К своей позиции и к масштабу [z] одной анимацией. Если карта сейчас крупнее [z] — сначала отдаляемся,
+     * потом едем (ехать по крупной карте далеко и быстро); если мельче — сначала едем, потом приближаемся.
+     * Фазы перекрываются. Если ехать дальше пары экранов, по пути ещё отдаляемся, чтобы под пролётом были
+     * загруженные тайлы, а не пустой фон. Позиции нет — только масштаб.
+     */
+    fun flyHome(z: Double) {
+        val to = z.coerceIn(minZoom, maxZoom)
+        scroller.forceFinished(true)
+        animating = false
+        if (me == null) { targetZoom = to; follow = true; postInvalidateOnAnimation(); return }
+        val p = me!!
+        var dx = abs(p.x - cx); if (dx > 0.5) dx = 1.0 - dx
+        val d = hypot(dx, p.y - cy)
+        // Масштаб, на котором весь путь — около полутора экранов
+        val fit = if (d > 0) log2(width.coerceAtLeast(1) * 1.5 / (d * tilePx)) else maxZoom
+        val peak = minOf(zoom, to, fit).coerceAtLeast(minZoom)
+        fly = Fly(cx, cy, zoom, to, peak, start = System.nanoTime())
+        targetZoom = zoom
+        follow = true
+        postInvalidateOnAnimation()
+    }
+
     fun zoomBy(dz: Double) {
+        fly = null
         targetZoom = (targetZoom + dz).coerceIn(minZoom, maxZoom)
         postInvalidateOnAnimation()
     }
@@ -225,6 +259,7 @@ class MapView(context: Context) : View(context) {
         cx = wrap(cx + wx / worldPx)
         cy = (cy + wy / worldPx).coerceIn(0.0, 1.0)
         animating = false
+        fly = null
         if (follow) follow = false
         invalidate()
     }
@@ -263,6 +298,38 @@ class MapView(context: Context) : View(context) {
         } else zoom = targetZoom
         val dr = normDeg(targetRotationDeg - rotationDeg)
         if (abs(dr) > 0.3) { rotationDeg = normDeg(rotationDeg + dr * 0.2); more = true } else rotationDeg = targetRotationDeg
+        fly?.let { f ->
+            val p = me
+            // Длительность — от размаха масштаба: 1 с + 0,12 с на уровень, не больше 2,2 с
+            val swing = (f.fromZoom - f.peakZoom) + (f.toZoom - f.peakZoom)
+            val dur = (1.0 + 0.12 * swing).coerceAtMost(2.2) * 1e9
+            val t = ((System.nanoTime() - f.start) / dur).coerceIn(0.0, 1.0)
+            fun phase(a: Double, b: Double): Double {
+                val u = ((t - a) / (b - a)).coerceIn(0.0, 1.0)
+                return if (u < 0.5) 2 * u * u else 1 - 2 * (1 - u) * (1 - u) // ease-in-out
+            }
+            val ep: Double
+            if (f.peakZoom < minOf(f.fromZoom, f.toZoom) - 0.3) {
+                // Далеко: отдаление 0…0,4, путь 0,25…0,75, приближение 0,6…1
+                ep = phase(0.25, 0.75)
+                zoom = if (t < 0.5) f.fromZoom + (f.peakZoom - f.fromZoom) * phase(0.0, 0.4)
+                       else f.peakZoom + (f.toZoom - f.peakZoom) * phase(0.6, 1.0)
+            } else {
+                // Близко: первая фаза — 0…0,6, вторая — 0,4…1; крупнее цели — сначала масштаб, мельче — сначала путь
+                val zoomFirst = f.fromZoom > f.toZoom
+                val ez = if (zoomFirst) phase(0.0, 0.6) else phase(0.4, 1.0)
+                ep = if (zoomFirst) phase(0.4, 1.0) else phase(0.0, 0.6)
+                zoom = f.fromZoom + (f.toZoom - f.fromZoom) * ez
+            }
+            targetZoom = zoom
+            if (p != null) {
+                var tx = p.x
+                if (tx - f.fromX > 0.5) tx -= 1.0 else if (f.fromX - tx > 0.5) tx += 1.0
+                cx = wrap(f.fromX + (tx - f.fromX) * ep)
+                cy = f.fromY + (p.y - f.fromY) * ep
+            }
+            if (t >= 1.0) fly = null else more = true
+        }
         if (animating) {
             val t = ((System.nanoTime() - animStart) / 600e6).coerceIn(0.0, 1.0)
             val e = 1 - (1 - t) * (1 - t)

@@ -73,8 +73,12 @@ class PhoneMapController(private val activity: Activity, val view: FrameView) {
         if (latLog) android.util.Log.d("BC_Lat", "frame gid=$gid t=${SystemClock.elapsedRealtime()}")
         if (yielded || !running) return
         onMessage(null, false)
+        if (cam != null) lastCam = cam
         view.setFrame(bitmap, gid, cam)
     }
+
+    /** Камера движка последнего кадра — по ней знаем текущий масштаб. */
+    private var lastCam: FrameCam? = null
 
     fun onStatus(text: String) {
         yielded = text.contains("Нажмите")
@@ -106,10 +110,27 @@ class PhoneMapController(private val activity: Activity, val view: FrameView) {
         Link.send(activity, P.SCALE, "$fx,$fy,$f,$id".toByteArray())
     }
 
-    fun recenter() {
-        view.clearPending()
-        onFollowChanged(true)
-        Link.send(activity, P.RECENTER, ByteArray(0))
+    /**
+     * «Где я» движка; [resetZoom] — заодно вернуть масштаб [HOME_ZOOM] (сам движок при «Где я» масштаб не меняет).
+     * Карта крупнее этого масштаба — сначала отдаляемся, потом «Где я»; мельче — сначала «Где я», потом приближаемся.
+     * Масштаб у движка применяется сразу, а «Где я» — анимация: вторую команду шлём, пока первая доигрывает.
+     */
+    fun recenter(resetZoom: Boolean = false) {
+        val cam = lastCam
+        val zoom = if (resetZoom) HOME_ZOOM else null
+        android.util.Log.d("BC/PhoneMap", "recenter: zoom ${cam?.zoom} -> $zoom")
+        val dz = if (zoom != null && cam != null) (zoom - cam.zoom).coerceIn(-12.0, 12.0) else 0.0
+        val zoomToTarget = { scale(view.width / 2f, view.height / 2f, Math.pow(2.0, dz).toFloat()) }
+        val where = {
+            view.clearPending()
+            onFollowChanged(true)
+            Link.send(activity, P.RECENTER, ByteArray(0))
+        }
+        when {
+            abs(dz) <= 0.05 -> where()
+            dz < 0 -> { zoomToTarget(); h.postDelayed(where, RECENTER_GAP_MS) }
+            else -> { where(); h.postDelayed(zoomToTarget, RECENTER_GAP_MS) }
+        }
     }
 
     /** Колёсико/безель. true — событие обработано. */
@@ -155,5 +176,15 @@ class PhoneMapController(private val activity: Activity, val view: FrameView) {
         view.isFocusable = true
         view.isFocusableInTouchMode = true
         view.setOnGenericMotionListener { _, e -> onRotary(e) }
+    }
+
+    companion object {
+        /** Пауза между масштабом и «Где я» при возврате домой (подобрана на эмуляторе). */
+        private const val RECENTER_GAP_MS = 350L
+        /**
+         * Масштаб «несколько кварталов» в единицах камеры движка — с ним движок открывает карту при первом запуске
+         * (2GIS 7.32, эмулятор). Сам движок помнит масштаб между запусками, поэтому берём константу, а не первый кадр.
+         */
+        const val HOME_ZOOM = 16.86
     }
 }

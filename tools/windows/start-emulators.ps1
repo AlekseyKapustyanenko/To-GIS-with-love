@@ -5,11 +5,12 @@
     tools\windows\start-emulators.cmd            — часы
     tools\windows\start-emulators.cmd -Phone     — часы + телефон
     tools\windows\start-emulators.cmd -NoWear -Phone — только телефон
-    tools\windows\start-emulators.cmd -Wipe      — сбросить данные AVD (холодный старт с нуля)
+    tools\windows\start-emulators.cmd -ColdBoot  — холодный старт: без снимка, данные и сопряжение сохраняются
+    tools\windows\start-emulators.cmd -Wipe      — сбросить данные AVD (с нуля)
 
   Сопряжение часов с телефоном см. в конце вывода.
 #>
-param([switch]$Phone, [switch]$NoWear, [switch]$Wipe)
+param([switch]$Phone, [switch]$NoWear, [switch]$Wipe, [switch]$ColdBoot)
 $ErrorActionPreference = 'Stop'
 
 $Project = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -37,6 +38,7 @@ function Start-Avd($name, $port) {
   }
   $a = @('-avd', $name, '-port', $port, '-no-boot-anim')
   if ($Wipe) { $a += '-wipe-data' }
+  if ($ColdBoot) { $a += '-no-snapshot-load' }
   Start-Process -FilePath $emu -ArgumentList $a -WindowStyle Minimized | Out-Null
   Write-Host "Запущен $name (emulator-$port)"
   return "emulator-$port"

@@ -66,12 +66,13 @@ object WatchSetup {
 
     /** Из BcRoute.init (основной процесс 2GIS): через 20 с после старта — проверка и при необходимости уведомление. */
     @JvmStatic
-    fun schedule(ctx: Context) {
-        val app = ctx.applicationContext
-        Handler(Looper.getMainLooper()).postDelayed({ Thread({ check(app) }, "tgwl-setup").start() }, 20_000)
+    fun schedule(ctx: Context) = schedule(ctx.applicationContext, 20_000, 0)
+
+    private fun schedule(app: Context, delay: Long, attempt: Int) {
+        Handler(Looper.getMainLooper()).postDelayed({ Thread({ check(app, attempt) }, "tgwl-setup").start() }, delay)
     }
 
-    private fun check(ctx: Context) {
+    private fun check(ctx: Context, attempt: Int) {
         val b = bundled(ctx) ?: return
         val ws = try { watches(ctx) } catch (e: Exception) { Log.w(TAG, "nodes: $e"); return }
         if (ws.any { it.version != null }) markInstalled(ctx)
@@ -80,6 +81,12 @@ object WatchSetup {
         setLauncher(ctx, missing != null || old != null || ws.isEmpty() && !installedSomewhere(ctx))
         val w = missing ?: old ?: return
         // Не напоминать чаще раза в сутки об одном и том же
+        // При первом запуске 2GIS через 20 с пользователь ещё в онбординге и не разрешил уведомления: напоминание
+        // молча пропало бы и засчиталось. Ждём разрешения (проверка раз в минуту, до получаса)
+        if (!ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+            if (attempt < 30) schedule(ctx, 60_000, attempt + 1)
+            return
+        }
         val prefs = ctx.getSharedPreferences("tgwl", Context.MODE_PRIVATE)
         val key = "${w.id}:${w.version}:${b.versionCode}"
         if (prefs.getString("notified", null) == key && System.currentTimeMillis() - prefs.getLong("notifiedAt", 0) < 86_400_000) return
