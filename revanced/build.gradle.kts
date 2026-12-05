@@ -41,9 +41,10 @@ tasks.jar {
         "Website" to "https://github.com/AlekseyKapustyanenko/To-GIS-with-love",
         "License" to "MIT",
     )
-    // extension — наш код одним dex; tgwl/ — нативные библиотеки, данные приложения для часов, вставки в манифест
+    // extension — наш код одним dex; tgwl/ — нативные библиотеки, приложение для часов (Manager подпишет его своим
+    // ключом), вставки в манифест
     from(kit) { include("extensions/tgwl.rve") }
-    from(kit) { into("tgwl"); include("lib/arm64-v8a/**", "jni/arm64-v8a/**", "wear.properties") }
+    from(kit) { into("tgwl"); include("lib/arm64-v8a/**", "jni/arm64-v8a/**", "wear.properties", "wear.apk") }
     from(rootDir.resolve("../patcher/manifest-additions.xml")) { into("tgwl") }
     from(tgwlIndex) { into("tgwl") }
 }

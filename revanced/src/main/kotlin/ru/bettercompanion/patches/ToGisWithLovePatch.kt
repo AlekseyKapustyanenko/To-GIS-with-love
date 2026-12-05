@@ -26,7 +26,8 @@ private fun resNames(): List<String> =
 private val wearApkOption = stringOption(
     name = "Приложение для часов",
     description = "Путь к APK приложения для часов, подписанному тем же ключом, что и пропатченный 2GIS " +
-        "(patcher/patch.py делает это сам). Если не задан — 2GIS не будет предлагать установить его на часы.",
+        "(patcher/patch.py делает это сам). В ReVanced Manager оставьте пустым: приложение для часов из патча " +
+        "подпишется ключом самого Manager.",
 )
 
 /**
@@ -46,10 +47,23 @@ private val filesAndManifestPatch = resourcePatch {
             get(dst, false).apply { parentFile.mkdirs(); res(name).use { i -> outputStream().use { i.copyTo(it) } } }
         }
 
-        wearApkOption.value?.takeIf { it.isNotBlank() }?.let { path ->
+        // Приложение для часов должно быть подписано тем же ключом, что и 2GIS. Путь задан — берём как есть (ПК);
+        // иначе, если патч идёт внутри ReVanced Manager, подписываем приложение из .rvp ключом Manager.
+        val wearDst = get("assets/tgwl/wear.apk", false)
+        val wear = wearApkOption.value?.takeIf { it.isNotBlank() }?.let { path ->
             val apk = File(path).takeIf { it.isFile } ?: throw PatchException("нет файла $path")
-            get("assets/tgwl", false).mkdirs()
-            apk.copyTo(get("assets/tgwl/wear.apk", false), overwrite = true)
+            wearDst.parentFile.mkdirs()
+            apk.copyTo(wearDst, overwrite = true)
+        } ?: ManagerKey.find(get("AndroidManifest.xml", false))?.let { key ->
+            wearDst.parentFile.mkdirs()
+            val unsigned = File(wearDst.parentFile, "wear.unsigned")
+            try {
+                res("wear.apk").use { i -> unsigned.outputStream().use { i.copyTo(it) } }
+                key.sign(unsigned, wearDst)
+            } finally { unsigned.delete() }
+            wearDst
+        }
+        if (wear != null) {
             res("wear.properties").use { i -> get("assets/tgwl/wear.properties", false).outputStream().use { i.copyTo(it) } }
         }
 
