@@ -31,5 +31,8 @@ SOFTWARE.
 - spake2-java (Muntashir Al-Islam), https://github.com/MuntashirAkon/spake2-java — GNU LGPL 3.0. Подключается как
   отдельная библиотека (libspake2.so + классы io.github.muntashirakon.crypto.spake2 с исходными именами) и может быть
   заменена другой сборкой; исходный код — по ссылке выше.
+- ReVanced Patcher / ReVanced CLI, https://github.com/ReVanced — GNU GPL 3.0. Не входят в репозиторий и не
+  распространяются с ним: patch.py скачивает revanced-cli сам. Патч `revanced/` (наш код, MIT — совместима с GPL)
+  компилируется против него и загружается им как плагин; при совместном распространении действует GPL 3.0.
 
 Тексты лицензий: Apache 2.0 — https://www.apache.org/licenses/LICENSE-2.0, LGPL 3.0 — https://www.gnu.org/licenses/lgpl-3.0.html

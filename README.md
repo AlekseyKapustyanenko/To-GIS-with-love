@@ -42,7 +42,8 @@ you bring your own 2GIS APK.*
 
 ## Установка
 
-Нужны: Python 3.11+, Java 17+, [apktool](https://apktool.org) и Android build-tools (`zipalign`, `apksigner`).
+Нужны: Python 3.11+, Java 17+, [apktool](https://apktool.org) и Android build-tools (`zipalign`, `apksigner`)
+(для `--revanced` apktool не нужен).
 
 1. **APK 2GIS.** Нужен полный APK для arm64 (не набор split-APK из Google Play). Проверенные версии — файлы в
    [patcher/profiles](patcher/profiles); другие тоже должны работать. Проверить свой APK заранее:
@@ -63,6 +64,19 @@ you bring your own 2GIS APK.*
    Если на часах стоит оригинальный компаньон 2GIS, он будет заменён. После установки отладку можно выключить.
 
    Или вручную: `adb -s <часы> install 2GIS-tgwl-wear.apk`.
+
+### Через ReVanced
+
+Тот же патч есть в формате [ReVanced](https://revanced.app) — `to-gis-with-love.rvp` (в Releases или
+`patch.py rvp`). Быстрее и без apktool; `patch.py` сам скачает revanced-cli и подпишет результат вашим ключом:
+
+```sh
+python3 patcher/patch.py apply --revanced 2GIS.apk -o 2GIS-tgwl.apk
+```
+
+Вручную через revanced-cli: `java -jar revanced-cli-6.0.0-all.jar patch -p to-gis-with-love.rvp -b 2GIS.apk`
+(+ опция «Приложение для часов» — путь к APK часов, подписанному тем же ключом). ReVanced Manager на телефоне пока
+не подходит: он подписывает своим ключом, а приложению на часах нужен тот же — без ПК его не подписать.
 
 **Обновления приложения на часах** приходят вместе с новым пропатченным 2GIS: он увидит на часах старую версию,
 предложит обновить и передаст APK по Bluetooth — на часах остаётся нажать «Обновить».
@@ -91,6 +105,8 @@ Gradle подписывает приложения ключом `keys/release.jk
 | `patcher/profiles/*.toml` | проверенные версии 2GIS и что в них должно найтись |
 | `patcher/native` | `libbcroute.so`: поиск мест перехвата (`locate.c`), перехват маршрута и камеры движка |
 | `patcher/locate.py` | тот же поиск по файлу — проверка сборки 2GIS до установки |
+| `patcher/manifest-additions.xml` | что добавляется в манифест 2GIS (общее для обоих способов) |
+| `revanced` | тот же патч в формате ReVanced (`.rvp`): вставка в `onCreate`, файлы, манифест |
 | `tools/re` | инструменты для поиска адресов в новой версии |
 | `tools/icons` | генератор иконок манёвров (Material Symbols + свои) |
 | `tools/windows`, `tools/dev` | эмуляторы, тесты производительности, быстрая подмена библиотеки |

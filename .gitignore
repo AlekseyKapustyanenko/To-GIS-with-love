@@ -33,3 +33,6 @@ companion/*/build/
 # Локальная конфигурация sandbox
 /sbxenv.yaml
 companion/.kotlin/
+revanced/build/
+revanced/.gradle/
+revanced/.kotlin/

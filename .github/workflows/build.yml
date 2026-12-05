@@ -42,11 +42,16 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: python3 patcher/patch.py kit
 
+      - name: ReVanced patch (.rvp)
+        run: python3 patcher/patch.py rvp
+
       - name: Package
         run: |
           mkdir -p dist
           cp companion/wear/build/outputs/apk/release/wear-release.apk dist/to-gis-with-love-wear.apk
-          zip -r dist/to-gis-with-love-patcher.zip patcher/patch.py patcher/locate.py patcher/profiles patcher/build/kit README.md LICENSE docs/PORTING.md
+          cp patcher/build/to-gis-with-love.rvp dist/
+          zip -r dist/to-gis-with-love-patcher.zip patcher/patch.py patcher/locate.py patcher/manifest-additions.xml \
+            patcher/profiles patcher/build/kit patcher/build/to-gis-with-love.rvp README.md LICENSE docs/PORTING.md
 
       - uses: actions/upload-artifact@v4
         with:

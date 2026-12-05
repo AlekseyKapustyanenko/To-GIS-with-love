@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Что патч добавляет в <application> манифеста 2GIS (общий файл для patch.py и патча ReVanced). -->
+<application xmlns:android="http://schemas.android.com/apk/res/android">
+        <!-- To GIS with love: карта движка 2GIS на часах. Отдельный процесс: движок убивает только основной. -->
+        <service android:exported="false" android:foregroundServiceType="specialUse" android:name="ru.bettercompanion.render.phone.RenderService" android:process=":bcrender">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Renders the 2GIS map for the paired watch"/>
+        </service>
+        <activity android:exported="false" android:name="ru.bettercompanion.watchsetup.WatchSetupActivity" android:process=":bcrender" android:label="To GIS with love" android:taskAffinity="ru.bettercompanion.watchsetup" android:theme="@android:style/Theme.DeviceDefault.Light" android:windowSoftInputMode="adjustResize"/>
+        <!-- Ярлык «Часы · To GIS with love»: включается, только пока приложение на часах не установлено или устарело -->
+        <activity-alias android:enabled="false" android:exported="true" android:label="Часы · To GIS with love" android:name="ru.bettercompanion.watchsetup.Launcher" android:targetActivity="ru.bettercompanion.watchsetup.WatchSetupActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <service android:exported="true" android:name="ru.bettercompanion.render.phone.WatchListenerService" android:process=":bcrender">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
+                <data android:host="*" android:pathPrefix="/r" android:scheme="wear"/>
+            </intent-filter>
+        </service>
+</application>

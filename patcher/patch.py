@@ -4,6 +4,8 @@ To GIS with love — патч 2GIS для часов.
 
     patcher/patch.py apply 2GIS.apk [-o 2GIS-tgwl.apk]   пропатчить свой APK 2GIS и подписать своим ключом
     patcher/patch.py kit [--out DIR]                      собрать «набор» (наши dex/smali + libbcroute.so)
+    patcher/patch.py apply --revanced 2GIS.apk            то же через revanced-cli и наш патч .rvp
+    patcher/patch.py rvp                                  собрать патч ReVanced: patcher/build/to-gis-with-love.rvp
     patcher/patch.py sign IN.apk OUT.apk                  только переподписать (тем же ключом, что и часы)
     patcher/patch.py info 2GIS.apk [--deep]               версия 2GIS; --deep — проверить, найдутся ли места перехвата
 
@@ -28,6 +30,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROFILES = os.path.join(ROOT, "patcher", "profiles")
 NATIVE = os.path.join(ROOT, "patcher", "native")
 DEFAULT_KIT = os.path.join(ROOT, "patcher", "build", "kit")
+RVP = os.path.join(ROOT, "patcher", "build", "to-gis-with-love.rvp")
+REVANCED_CLI = ("6.0.0", "https://github.com/ReVanced/revanced-cli/releases/download/v6.0.0/revanced-cli-6.0.0-all.jar",
+                "c25549bc17d59d2eb94fa5f86e60e9b77a02772ca88f7050f8f1276f923a9958")
+RVP_PATCH = "To GIS with love"
+RVP_WEAR_OPTION = "Приложение для часов"
 LIB_IN_APK = "lib/arm64-v8a/libv4android.so"
 
 
@@ -149,41 +156,72 @@ def build_kit(out):
     print("== набор готов")
 
 
+# ------------------------------------------------------------------ ReVanced
+
+def revanced_cli():
+    """revanced-cli (fat jar: в нём и revanced-patcher, против него компилируется наш патч) — скачивается один раз."""
+    ver, url, sha = REVANCED_CLI
+    jar = os.path.join(ROOT, ".tools", "revanced", f"revanced-cli-{ver}-all.jar")
+    if not os.path.isfile(jar):
+        import urllib.request
+        os.makedirs(os.path.dirname(jar), exist_ok=True)
+        print("== скачиваю revanced-cli", ver)
+        urllib.request.urlretrieve(url, jar + ".part")
+        if hashlib.sha256(open(jar + ".part", "rb").read()).hexdigest() != sha:
+            os.remove(jar + ".part")
+            die("revanced-cli: контрольная сумма не совпала")
+        os.replace(jar + ".part", jar)
+    return jar
+
+
+def build_rvp(kit, out=RVP):
+    if not os.path.isdir(kit):
+        build_kit(kit)
+    cli = revanced_cli()
+    print("== сборка патча ReVanced →", out)
+    # extension: наш код одним dex (из того же smali, что вшивает apply)
+    rve = os.path.join(kit, "extensions", "tgwl.rve")
+    os.makedirs(os.path.dirname(rve), exist_ok=True)
+    with tempfile.TemporaryDirectory() as t:
+        with zipfile.ZipFile(os.path.join(kit, "smali.zip")) as z:
+            z.extractall(t)
+        run(["java", "-cp", cli, os.path.join(ROOT, "revanced", "tools", "Smali2Dex.java"), t, rve])
+    comp = os.path.join(ROOT, "companion")
+    gradlew = os.path.join(comp, "gradlew" + (".bat" if os.name == "nt" else ""))
+    run([gradlew, "-q", "-p", os.path.join(ROOT, "revanced"), f"-PrevancedCli={cli}", f"-Pkit={os.path.abspath(kit)}", "jar"])
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    shutil.copy(os.path.join(ROOT, "revanced", "build", "libs", "to-gis-with-love.rvp"), out)
+    print("== патч готов:", out)
+
+
+def apply_revanced(apk, out, kit):
+    if not os.path.isfile(RVP):
+        build_rvp(kit)
+    with tempfile.TemporaryDirectory() as t:
+        wear = os.path.join(t, "wear.apk")
+        sign(os.path.join(kit, "wear.apk"), wear)  # тем же ключом, что и 2GIS ниже
+        patched = os.path.join(t, "patched.apk")
+        # revanced-cli подписывает всегда и понимает только свой формат хранилища (BKS) — даём ему одноразовый ключ
+        # во временном каталоге, а затем переподписываем нашим keys/release.jks (пароль не попадает в командную строку).
+        run(["java", "-Xmx6g", "-jar", revanced_cli(), "patch", "-p", RVP, "-b", "--exclusive",
+             "-O", f"{RVP_WEAR_OPTION}={wear}", "-e", RVP_PATCH,
+             "--keystore", os.path.join(t, "throwaway.keystore"), "-t", os.path.join(t, "rv"), "-o", patched, apk])
+        sign(patched, out)
+        shutil.copy(wear, re.sub(r"\.apk$", "", out) + "-wear.apk")
+
+
 # ------------------------------------------------------------------ вставки в декодированный APK
 
 ONCREATE_HOOK = '''
-    # To GIS with love: перехват слоя маршрута и камеры движка (libbcroute.so) + мост к часам
-    :try_start_tgwl
-    const-string v0, "bcroute"
-    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
-    invoke-static {p0}, Lru/bettercompanion/dgis/BcRoute;->init(Landroid/content/Context;)V
-    :try_end_tgwl
-    .catch Ljava/lang/Throwable; {:try_start_tgwl .. :try_end_tgwl} :catch_tgwl
-    goto :tgwl_done
-    :catch_tgwl
-    :tgwl_done
+    # To GIS with love: libbcroute.so (перехват маршрута и камеры движка) + мост к часам; ошибки глотает сам
+    invoke-static {p0}, Lru/bettercompanion/dgis/Tgwl;->onCreate(Landroid/content/Context;)V
 '''
 
-SERVICES = '''
-        <!-- To GIS with love: карта движка 2GIS на часах. Отдельный процесс: движок убивает только основной. -->
-        <service android:exported="false" android:foregroundServiceType="specialUse" android:name="ru.bettercompanion.render.phone.RenderService" android:process=":bcrender">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Renders the 2GIS map for the paired watch"/>
-        </service>
-        <activity android:exported="false" android:name="ru.bettercompanion.watchsetup.WatchSetupActivity" android:process=":bcrender" android:label="To GIS with love" android:taskAffinity="ru.bettercompanion.watchsetup" android:theme="@android:style/Theme.DeviceDefault.Light" android:windowSoftInputMode="adjustResize"/>
-        <!-- Ярлык «Часы · To GIS with love»: включается, только пока приложение на часах не установлено или устарело -->
-        <activity-alias android:enabled="false" android:exported="true" android:label="Часы · To GIS with love" android:name="ru.bettercompanion.watchsetup.Launcher" android:targetActivity="ru.bettercompanion.watchsetup.WatchSetupActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
-        </activity-alias>
-        <service android:exported="true" android:name="ru.bettercompanion.render.phone.WatchListenerService" android:process=":bcrender">
-            <intent-filter>
-                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
-                <data android:host="*" android:pathPrefix="/r" android:scheme="wear"/>
-            </intent-filter>
-        </service>
-'''
+def manifest_additions():
+    """Содержимое <application> из patcher/manifest-additions.xml (общий файл с патчем ReVanced)."""
+    x = open(os.path.join(ROOT, "patcher", "manifest-additions.xml"), encoding="utf-8").read()
+    start = re.search(r"<application\s[^>]*>", x).end()  # не «<application>» из комментария
+    return "\n" + x[start:x.rindex("</application>")].strip("\n") + "\n"
 
 
 def replace_once(s, old, new, what):
@@ -229,9 +267,6 @@ def patch_tree(d, kit):
     m = list(ONCREATE_RE.finditer(s))
     if len(m) != 1:
         die(f"Application.onCreate: найдено {len(m)} раз(а) — эта сборка 2GIS устроена иначе (docs/PORTING.md)")
-    # v0 занят нашей вставкой до первой инструкции метода — безопасно при .locals >= 1
-    if re.search(r"\.(?:locals|registers) 0\n", m[0].group()):
-        die("Application.onCreate без локальных регистров — нужна правка вставки")
     open(apps[0], "w").write(s[:m[0].end()] + ONCREATE_HOOK + s[m[0].end():])
 
     # 4) манифест: сервисы процесса :bcrender
@@ -241,7 +276,7 @@ def patch_tree(d, kit):
     if "FOREGROUND_SERVICE_SPECIAL_USE" not in s:
         s = replace_once(s, fgs, fgs + '\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>', "манифест")
     i = s.rindex("</application>")
-    open(mf, "w").write(s[:i] + SERVICES + "    " + s[i:])
+    open(mf, "w").write(s[:i] + manifest_additions() + "    " + s[i:])
 
     # 5) capability, по которой часы находят телефон с картой
     arr = os.path.join(d, "res", "values", "arrays.xml")
@@ -292,6 +327,10 @@ def cmd_apply(a):
     if not os.path.isdir(kit):
         build_kit(kit)
     out = a.out or re.sub(r"\.apk$", "", a.apk) + "-tgwl.apk"
+    if a.revanced:
+        apply_revanced(a.apk, out, kit)
+        print("== готово:", out)
+        return
     # декодируем на локальный диск (на смонтированной ФС Windows apktool спотыкается о регистр имён)
     with tempfile.TemporaryDirectory() as t:
         d = os.path.join(t, "src")
@@ -331,12 +370,19 @@ def main():
     ap = argparse.ArgumentParser(description="To GIS with love — патч 2GIS для часов")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("apply"); s.add_argument("apk"); s.add_argument("-o", "--out"); s.add_argument("--kit")
+    s.add_argument("--revanced", action="store_true", help="патчить через revanced-cli и наш .rvp")
     s.set_defaults(f=cmd_apply)
     s = sub.add_parser("kit"); s.add_argument("--out", default=DEFAULT_KIT); s.set_defaults(f=lambda a: build_kit(a.out))
+    s = sub.add_parser("rvp"); s.add_argument("--kit", default=DEFAULT_KIT); s.add_argument("--out", default=RVP)
+    s.set_defaults(f=lambda a: build_rvp(a.kit, a.out))
     s = sub.add_parser("sign"); s.add_argument("src"); s.add_argument("dst"); s.set_defaults(f=lambda a: sign(a.src, a.dst))
     s = sub.add_parser("info"); s.add_argument("apk"); s.add_argument("--deep", action="store_true"); s.set_defaults(f=cmd_info)
     a = ap.parse_args()
-    a.f(a)
+    try:
+        a.f(a)
+    except subprocess.CalledProcessError as e:
+        # не печатаем аргументы команды: среди них может быть пароль ключа
+        die(f"{os.path.basename(e.cmd[0])} завершился с кодом {e.returncode} (подробности — выше)")
 
 
 if __name__ == "__main__":

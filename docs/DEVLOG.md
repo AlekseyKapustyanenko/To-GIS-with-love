@@ -461,3 +461,14 @@ JSON манёвра — это просто extras интента навигац
 - Остаются зашитыми смещения полей (`0x40`/`0x90` маршрута, `0x8`/`0x380` камеры): они меняются реже, а мусор отсекают проверки точек и `valid()` камеры.
 - `patcher/locate.py` — те же правила по файлу (pyelftools + numpy, ~8 с): `patch.py info --deep APK`. Профиль теперь — «проверенная версия» (`[expect]` для сверки); неизвестная сборка патчится с предупреждением. Вставка в `onCreate` ищется регуляркой (`.locals N` больше не якорь).
 - Проверено на 7.32.0.641: `locate.py` и рантайм нашли ровно адреса старого профиля; хуки ставятся, камера движка находится, кадры идут с камерой.
+
+### 7.13 Патч в формате ReVanced (эмулятор, 2026-12-05)
+- `revanced/` — отдельная Gradle-сборка (Kotlin 2.3) патча `to-gis-with-love.rvp` для revanced-patcher 22 / revanced-cli 6:
+  - **bytecode-патч** «To GIS with love»: `extendWith("extensions/tgwl.rve")` + одна инструкция в начале `GrymMobileApplication.onCreate()` → `Tgwl.onCreate(this)` (новый класс: грузит `libbcroute.so`, зовёт `BcRoute.init`, глотает ошибки; apktool-путь теперь вставляет то же самое);
+  - **resource-патч** (зависимость): `lib/arm64-v8a/` (libbcroute + conscrypt/spake2), `assets/tgwl/` (часы), манифест из общего `patcher/manifest-additions.xml`, capability `bc_render_phone` в `arrays.xml`;
+  - опция «Приложение для часов» (путь к APK) — объявлена отдельно и подключена к именованному патчу: CLI задаёт опции только именованным, а читает её зависимость.
+- Библиотеки ReVanced лежат в GitHub Packages (нужен токен даже на чтение) — компилируем против `revanced-cli-6.0.0-all.jar` (в нём patcher и smali), `-Xskip-prerelease-check` (patcher собран Kotlin 2.3 с флагом pre-release). Extension (`.rve`, один dex) собирает `revanced/tools/Smali2Dex.java` из `smali.zip` набора тем же smali из CLI.
+- revanced-cli 6 понимает только BKS-хранилище и подписывает всегда → даём одноразовый ключ во временном каталоге и переподписываем `keys/release.jks` (пароль не попадает в командную строку).
+- `patch.py apply --revanced`: 43 с против ~95 с через apktool; APK меньше (308 против 336 МБ: CLI сжимает `.so`, у 2GIS `extractNativeLibs=true`).
+- Проверено на эмуляторе: хуки и камера движка, кадры на часы; экран установки — установка с нуля по ADB (Success, версия 1004, разрешение на самообновление).
+- Manager на телефоне — отложен: подписывает своим ключом, а приложение для часов должно быть подписано тем же.
