@@ -30,8 +30,8 @@ you bring your own 2GIS APK.*
 ```
 Телефон: 2GIS + патч                                 Часы: To GIS with love
  ├─ libbcroute.so — перехват слоя маршрута    ──/bc/route──▶  линия маршрута
- │   и камеры движка (нативно, по адресам               
- │   из профиля версии)                                 
+ │   и камеры движка (нативно; места перехвата          
+ │   находит сама по лог-строкам и RTTI)                
  ├─ BcRoute — мост маршрута в Wear Data Layer            
  ├─ процесс :bcrender — движок Android Auto   ──кадры+камера──▶  офлайн-карта
  │   рисует карту для часов                     ◀──жесты──        
@@ -44,8 +44,9 @@ you bring your own 2GIS APK.*
 
 Нужны: Python 3.11+, Java 17+, [apktool](https://apktool.org) и Android build-tools (`zipalign`, `apksigner`).
 
-1. **APK 2GIS.** Нужен полный APK для arm64 (не набор split-APK из Google Play). Поддерживаемые версии — файлы в
-   [patcher/profiles](patcher/profiles). Проверить свой APK: `python3 patcher/patch.py info 2GIS.apk`.
+1. **APK 2GIS.** Нужен полный APK для arm64 (не набор split-APK из Google Play). Проверенные версии — файлы в
+   [patcher/profiles](patcher/profiles); другие тоже должны работать. Проверить свой APK заранее:
+   `python3 patcher/patch.py info --deep 2GIS.apk` (нужно `pip install pyelftools numpy`).
 2. **Набор для патча.** Скачайте `to-gis-with-love-patcher.zip` из Releases (или соберите сами, см. ниже).
 3. **Пропатчить 2GIS:**
    ```sh
@@ -86,18 +87,19 @@ Gradle подписывает приложения ключом `keys/release.jk
 | `companion/render-dgis` | код, который вшивается в 2GIS: трансляция карты движка, мост маршрута `BcRoute`, установка приложения на часы (`watchsetup`) |
 | `companion/render-phone`, `render-wear`, `render-common` | ранний вариант трансляции отдельной парой приложений; `render-common` — общий протокол |
 | `companion/hybrid-wear` | ранний вариант: тайлы + манёвры из уведомления непатченного 2GIS |
-| `patcher/patch.py` | патчер: выбор профиля, сборка, вставки, подпись |
-| `patcher/profiles/*.toml` | всё, что зависит от версии 2GIS (адреса, якоря) |
-| `patcher/native` | `libbcroute.so`: перехват маршрута и камеры движка |
+| `patcher/patch.py` | патчер: сборка набора, вставки, подпись |
+| `patcher/profiles/*.toml` | проверенные версии 2GIS и что в них должно найтись |
+| `patcher/native` | `libbcroute.so`: поиск мест перехвата (`locate.c`), перехват маршрута и камеры движка |
+| `patcher/locate.py` | тот же поиск по файлу — проверка сборки 2GIS до установки |
 | `tools/re` | инструменты для поиска адресов в новой версии |
 | `tools/icons` | генератор иконок манёвров (Material Symbols + свои) |
 | `tools/windows`, `tools/dev` | эмуляторы, тесты производительности, быстрая подмена библиотеки |
 
 ## Новая версия 2GIS
 
-Если 2GIS обновился, нужен новый профиль: [docs/PORTING.md](docs/PORTING.md). Без подходящего профиля патчер
-откажется собирать, а неподходящие адреса библиотека отбросит сама (проверка пролога) — 2GIS продолжит работать как
-обычно, просто без линии маршрута и офлайн-карты на часах.
+Обычно ничего делать не нужно: `libbcroute.so` при первом запуске сама находит в ядре 2GIS нужные функции — по их
+лог-строкам и именам классов (RTTI) — и запоминает адреса. Если что-то не нашлось, 2GIS работает как обычно, просто
+без линии маршрута или офлайн-карты на часах. Что делать тогда — [docs/PORTING.md](docs/PORTING.md).
 
 ## Лицензия
 

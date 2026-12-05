@@ -1,35 +1,16 @@
-# Профиль версии 2GIS для patcher/patch.py.
-# Выбирается по SHA-256 lib/arm64-v8a/libv4android.so (одинакова у APK из любого источника для этой сборки).
-# Все адреса — смещения от базы libv4android.so (arm64). Как их искать для новой версии — docs/PORTING.md.
+# Проверенная версия 2GIS. Патчер узнаёт её по SHA-256 lib/arm64-v8a/libv4android.so (одинаков у APK из любого
+# источника для этой сборки). Адреса libbcroute.so находит сама при запуске (patcher/native/locate.c);
+# [expect] — что она должна найти здесь (смещения от базы), для `patch.py info --deep` и проверки правил поиска.
 
 [app]
 version = "7.32.0.641"
 lib_sha256 = "c32fefab307a19d449915cb621f63107a8fe615a3bfac2fed59d2566874320a0"
 
-# Перехват слоя маршрута: dgis::map_routing::RouteMapObjectSource::*
-# prologue — первые 4 инструкции функции; если не совпали, хук не ставится (2GIS работает как обычно).
-[native.route]
-add_object = 0x102c0ca4
-replace_all = 0x102c6f94
-clear = 0x102c6370
-remove = 0x102c4118
-replace_one = 0x102c5064
-prologue_add = [0xa9bc7bfd, 0xa9015ffc, 0xa90257f6, 0xa9034ff4]
-prologue_replace = [0xa9ba7bfd, 0xa9016ffc, 0xa90267fa, 0xa9035ff8]   # replace_all, clear, remove, replace_one
-# vtable ZenithRouteDataFactory: слот create_zenith_route_data и ожидаемое значение в нём
-create_slot = 0x147c0f98
-create_fn = 0x103453f4
-# Раскладка объекта маршрута: holder = obj->vtable[vt_route/8](obj); geometry = vector по *holder + geom
-vt_route = 0x40
-geom = 0x90
-
-# Камера движка Android Auto: dgis::map::clippers::CameraPositionClipper
-[native.camera]
-clipper_vtable = 0x1485b2a8   # address point vtable (RTTI N4dgis3map8clippers21CameraPositionClipperE)
-clipper_cam = 0x8             # указатель на объект камеры внутри клиппера
-cam_pos = 0x380               # CameraPosition {double lat, lon; float zoom, tilt; double bearing}
-
-# Вставки в smali (якорь должен встретиться ровно один раз)
-[smali]
-application = "ru/dublgis/dgismobile/GrymMobileApplication.smali"
-oncreate_anchor = ".method public onCreate()V\n    .locals 4\n"
+[expect]
+add = 0x102c0ca4           # RouteMapObjectSource::add_object
+repl_all = 0x102c6f94      # ::replace_all_objects
+clear = 0x102c6370         # ::clear
+remove = 0x102c4118        # ::remove_object
+repl_one = 0x102c5064      # ::replace_object
+create_slot = 0x147c0f98   # vtable ZenithRouteDataFactory, слот create_zenith_route_data
+clipper_vt = 0x1485b2a8    # vtable CameraPositionClipper (address point)

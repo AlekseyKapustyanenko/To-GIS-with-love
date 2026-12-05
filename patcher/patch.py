@@ -3,13 +3,15 @@
 To GIS with love — патч 2GIS для часов.
 
     patcher/patch.py apply 2GIS.apk [-o 2GIS-tgwl.apk]   пропатчить свой APK 2GIS и подписать своим ключом
-    patcher/patch.py kit [--out DIR]                      собрать «набор» (наши dex/smali + libbcroute.so на профиль)
+    patcher/patch.py kit [--out DIR]                      собрать «набор» (наши dex/smali + libbcroute.so)
     patcher/patch.py sign IN.apk OUT.apk                  только переподписать (тем же ключом, что и часы)
-    patcher/patch.py info 2GIS.apk                        какая версия и есть ли под неё профиль
+    patcher/patch.py info 2GIS.apk [--deep]               версия 2GIS; --deep — проверить, найдутся ли места перехвата
 
 Что делает apply (см. README):
-  1) по SHA-256 lib/arm64-v8a/libv4android.so выбирает профиль patcher/profiles/<версия>.toml;
-  2) вшивает libbcroute.so (перехват линии маршрута и камеры движка, адреса — из профиля);
+  1) по SHA-256 lib/arm64-v8a/libv4android.so узнаёт версию (patcher/profiles — проверенные версии;
+     другие тоже патчатся, но с предупреждением);
+  2) вшивает libbcroute.so (перехват линии маршрута и камеры движка; места перехвата библиотека находит сама
+     при запуске — по лог-строкам и RTTI-именам, см. docs/PORTING.md);
   3) вшивает наш код (модуль companion/render-dgis: мост маршрута BcRoute и трансляция карты движка на часы
      в процессе :bcrender) и прописывает его в манифест;
   4) вшивает приложение для часов, подписанное тем же ключом: 2GIS сам предложит поставить его на часы
@@ -98,40 +100,17 @@ def lib_sha256(apk):
 
 
 def profile_for(apk):
+    """Профиль проверенной версии или None."""
     h = lib_sha256(apk)
-    for p in load_profiles():
-        if p["app"]["lib_sha256"] == h:
-            return p
-    known = ", ".join(p["app"]["version"] for p in load_profiles())
-    die(f"эта сборка 2GIS не поддерживается (libv4android sha256 {h[:16]}…). Поддерживаются: {known}.\n"
-        "Как добавить версию — docs/PORTING.md")
-
-
-def profile_header(p):
-    r, c = p["native"]["route"], p["native"]["camera"]
-    arr = lambda v: "{" + ", ".join(hex(x) for x in v) + "}"
-    defs = {
-        "BC_PROFILE_VERSION": '"%s"' % p["app"]["version"],
-        "OFF_ADD_OBJECT": hex(r["add_object"]), "OFF_REPLACE_ALL": hex(r["replace_all"]), "OFF_CLEAR": hex(r["clear"]),
-        "OFF_REMOVE": hex(r["remove"]), "OFF_REPLACE_ONE": hex(r["replace_one"]),
-        "OFF_CREATE_SLOT": hex(r["create_slot"]), "OFF_CREATE_FN": hex(r["create_fn"]),
-        "BC_PROLOGUE_ADD": arr(r["prologue_add"]), "BC_PROLOGUE_REPLACE": arr(r["prologue_replace"]),
-        "BC_VT_ROUTE": hex(r["vt_route"]), "BC_GEOM": hex(r["geom"]),
-        "BC_CLIPPER_VTABLE": hex(c["clipper_vtable"]), "BC_CLIPPER_CAM": hex(c["clipper_cam"]), "BC_CAM_POS": hex(c["cam_pos"]),
-    }
-    return "// Сгенерировано patcher/patch.py из профиля %s\n" % p["app"]["version"] + \
-        "".join(f"#define {k} {v}\n" for k, v in defs.items())
+    return next((p for p in load_profiles() if p["app"]["lib_sha256"] == h), None)
 
 
 # ------------------------------------------------------------------ набор (kit)
 
-def build_lib(p, out):
-    with tempfile.TemporaryDirectory() as t:
-        hdr = os.path.join(t, "bc_profile.h")
-        open(hdr, "w").write(profile_header(p))
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        run([ndk_clang(), "-shared", "-fPIC", "-O2", "-Wall", "-include", hdr, "-o", out,
-             *(os.path.join(NATIVE, f) for f in ("bcroute.c", "stub.S", "camera.c")), "-llog", "-ldl"])
+def build_lib(out):
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    run([ndk_clang(), "-shared", "-fPIC", "-O2", "-Wall", "-o", out,
+         *(os.path.join(NATIVE, f) for f in ("bcroute.c", "locate.c", "camera.c", "stub.S")), "-llog", "-ldl"])
 
 
 def build_kit(out):
@@ -166,8 +145,7 @@ def build_kit(out):
                     # AIDL движка ru.dublgis.car — родные классы 2GIS, наши копии не нужны
                     if not rel.startswith("ru/dublgis/"):
                         z.write(f, rel)
-    for p in load_profiles():
-        build_lib(p, os.path.join(out, "lib", p["app"]["version"], "libbcroute.so"))
+    build_lib(os.path.join(out, "lib", "arm64-v8a", "libbcroute.so"))
     print("== набор готов")
 
 
@@ -211,13 +189,17 @@ SERVICES = '''
 def replace_once(s, old, new, what):
     n = s.count(old)
     if n != 1:
-        die(f"{what}: якорь найден {n} раз(а) — профиль не подходит к этой сборке")
+        die(f"{what}: место вставки найдено {n} раз(а) — эта сборка 2GIS устроена иначе (docs/PORTING.md)")
     return s.replace(old, new, 1)
 
 
-def patch_tree(d, p, kit):
+APPLICATION = "ru/dublgis/dgismobile/GrymMobileApplication.smali"
+ONCREATE_RE = re.compile(r"^\.method public onCreate\(\)V\n\s*\.(?:locals|registers) \d+\n", re.M)
+
+
+def patch_tree(d, kit):
     # 1) нативная библиотека
-    lib = os.path.join(kit, "lib", p["app"]["version"], "libbcroute.so")
+    lib = os.path.join(kit, "lib", "arm64-v8a", "libbcroute.so")
     if not os.path.isfile(lib):
         die(f"в наборе нет {lib} — пересоберите: patch.py kit")
     shutil.copy(lib, os.path.join(d, "lib", "arm64-v8a", "libbcroute.so"))
@@ -240,12 +222,17 @@ def patch_tree(d, p, kit):
         z.extractall(os.path.join(d, f"smali_classes{n}"))
 
     # 3) вызов из Application.onCreate
-    apps = glob.glob(os.path.join(d, "smali*", p["smali"]["application"]))
+    apps = glob.glob(os.path.join(d, "smali*", APPLICATION))
     if len(apps) != 1:
-        die("не найден " + p["smali"]["application"])
+        die("не найден " + APPLICATION)
     s = open(apps[0]).read()
-    anchor = p["smali"]["oncreate_anchor"]
-    open(apps[0], "w").write(replace_once(s, anchor, anchor + ONCREATE_HOOK, "Application.onCreate"))
+    m = list(ONCREATE_RE.finditer(s))
+    if len(m) != 1:
+        die(f"Application.onCreate: найдено {len(m)} раз(а) — эта сборка 2GIS устроена иначе (docs/PORTING.md)")
+    # v0 занят нашей вставкой до первой инструкции метода — безопасно при .locals >= 1
+    if re.search(r"\.(?:locals|registers) 0\n", m[0].group()):
+        die("Application.onCreate без локальных регистров — нужна правка вставки")
+    open(apps[0], "w").write(s[:m[0].end()] + ONCREATE_HOOK + s[m[0].end():])
 
     # 4) манифест: сервисы процесса :bcrender
     mf = os.path.join(d, "AndroidManifest.xml")
@@ -295,7 +282,12 @@ def sign(src, dst):
 
 def cmd_apply(a):
     p = profile_for(a.apk)
-    print(f"== 2GIS {p['app']['version']}: профиль найден")
+    if p:
+        print(f"== 2GIS {p['app']['version']}: проверенная версия")
+    else:
+        print("== Эту сборку 2GIS ещё никто не проверял. Патч соберётся; места перехвата библиотека ищет сама при запуске.\n"
+              "   Не найдёт — 2GIS будет работать как обычно, только без линии маршрута/офлайн-карты на часах.\n"
+              "   Проверить заранее: patch.py info --deep APK")
     kit = a.kit or DEFAULT_KIT
     if not os.path.isdir(kit):
         build_kit(kit)
@@ -304,7 +296,7 @@ def cmd_apply(a):
     with tempfile.TemporaryDirectory() as t:
         d = os.path.join(t, "src")
         run([*apktool(), "d", "-f", "-o", d, a.apk])
-        patch_tree(d, p, kit)
+        patch_tree(d, kit)
         built = os.path.join(t, "built.apk")
         run([*apktool(), "b", "-o", built, d])
         sign(built, out)
@@ -315,13 +307,24 @@ def cmd_apply(a):
 
 
 def cmd_info(a):
-    h = lib_sha256(a.apk)
-    for p in load_profiles():
-        if p["app"]["lib_sha256"] == h:
-            print(f"2GIS {p['app']['version']}: поддерживается")
-            return
-    print(f"не поддерживается (libv4android sha256 {h})")
-    sys.exit(1)
+    p = profile_for(a.apk)
+    print(f"2GIS {p['app']['version']}: проверенная версия" if p else
+          f"непроверенная сборка (libv4android sha256 {lib_sha256(a.apk)})")
+    if not a.deep:
+        return
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import locate
+    with tempfile.TemporaryDirectory() as t:
+        so = os.path.join(t, "libv4android.so")
+        with zipfile.ZipFile(a.apk) as z, open(so, "wb") as f:
+            f.write(z.read(LIB_IN_APK))
+        found = locate.locate(so)
+    for k, v in found.items():
+        exp = p and p.get("expect", {}).get(k)
+        mark = "" if exp is None else (" ✓" if exp == v else f" ≠ ожидалось {exp:#x}")
+        print(f"  {k:12} {v:#x}{mark}" if v else f"  {k:12} НЕ НАЙДЕНО")
+    if not all(found.values()):
+        sys.exit(1)
 
 
 def main():
@@ -331,7 +334,7 @@ def main():
     s.set_defaults(f=cmd_apply)
     s = sub.add_parser("kit"); s.add_argument("--out", default=DEFAULT_KIT); s.set_defaults(f=lambda a: build_kit(a.out))
     s = sub.add_parser("sign"); s.add_argument("src"); s.add_argument("dst"); s.set_defaults(f=lambda a: sign(a.src, a.dst))
-    s = sub.add_parser("info"); s.add_argument("apk"); s.set_defaults(f=cmd_info)
+    s = sub.add_parser("info"); s.add_argument("apk"); s.add_argument("--deep", action="store_true"); s.set_defaults(f=cmd_info)
     a = ap.parse_args()
     a.f(a)
 

@@ -1,8 +1,8 @@
 // Камера движка Android Auto (процесс :androidauto_engine) → файл files/bcroute/cam, чтобы :bcrender прикладывал её
 // к каждому кадру, а часы рисовали поверх кадра свою линию маршрута и стрелку «куда смотрю».
 //
-// Где лежит (адреса — из профиля версии, см. patcher/profiles и docs/PORTING.md): объект dgis::map::clippers::CameraPositionClipper
-// (vtable address point = base+0x1485b2a8) хранит на +8 указатель на объект камеры X, а в X по +0x380 —
+// Где лежит: объект dgis::map::clippers::CameraPositionClipper (vtable находит locate.c по RTTI-имени; в 7.32 —
+// base+0x1485b2a8) хранит на +8 указатель на объект камеры X, а в X по +0x380 —
 // CameraPosition {double lat; double lon; float zoom; float tilt; double bearing}.
 // Экземпляр клиппера ищем перебором резидентной памяти по указателю на vtable (один раз за запуск движка).
 #include <android/log.h>
@@ -17,9 +17,9 @@
 #define CTAG "BC_Cam"
 #define CLOG(...) __android_log_print(ANDROID_LOG_INFO, CTAG, __VA_ARGS__)
 
-#define OFF_CLIPPER_VT BC_CLIPPER_VTABLE
-#define CLIPPER_CAM BC_CLIPPER_CAM
-#define CAM_POS BC_CAM_POS
+// Раскладка (7.32). Если поменяется — valid() не пропустит мусор, и камера просто не найдётся.
+#define CLIPPER_CAM 0x8
+#define CAM_POS 0x380
 
 typedef struct { uintptr_t a, b; } region_t;
 static region_t g_rg[8192]; static int g_nrg;
@@ -109,12 +109,9 @@ static void *cam_worker(void *arg) {
     return NULL;
 }
 
-void bc_camera_start(uintptr_t base, const char *dir) {
-    char cmd[256] = {0};
-    FILE *f = fopen("/proc/self/cmdline", "r"); if (!f) return;
-    fread(cmd, 1, sizeof cmd - 1, f); fclose(f);
-    if (!strstr(cmd, "androidauto_engine")) return;
-    g_vt = base + OFF_CLIPPER_VT;
+/** Вызывается только в процессе движка Android Auto (:androidauto_engine). */
+void bc_camera_start(uintptr_t clipper_vt, const char *dir) {
+    g_vt = clipper_vt;
     CLOG("engine process: camera export → %s/cam", dir);
     pthread_t t; pthread_create(&t, NULL, cam_worker, (void *)dir); pthread_detach(t);
 }

@@ -19,16 +19,8 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 
-// Смещения от базы libv4android.so и прологи для проверки версии — из профиля (patcher/profiles/<версия>.toml),
-// patch.py генерирует bc_profile.h и подключает его через -include.
-#ifndef BC_PROFILE_VERSION
-#error "Собирайте через patcher/patch.py: нужен bc_profile.h из профиля версии 2GIS"
-#endif
-static const uint32_t PRO_ADD[4] = BC_PROLOGUE_ADD;
-static const uint32_t PRO_REPL[4] = BC_PROLOGUE_REPLACE;
-#define PRO_CLEAR  PRO_REPL
-#define PRO_REMOVE PRO_REPL
-#define PRO_REPLACE_ONE PRO_REPL
+// Адреса функций и vtable не зашиты: их находит locate.c по лог-строкам и RTTI-именам (см. docs/PORTING.md).
+#include "locate.h"
 
 static uintptr_t g_base;
 static int g_o1 = 0x50, g_o2 = 0x90; // путь до вектора точек (7.32); уточняется поиском по графу
@@ -158,8 +150,9 @@ static fn2 orig_add, orig_repl;
 
 // Геометрию берём так же, как сам движок в ZenithRouteDataFactory::create_zenith_route_data (7.32):
 //   holder = obj->vtable[0x40/8](obj); route = *holder; geometry = vector<{u64, lat, lon}> по route+0x90.
-#define VOFF_ROUTE BC_VT_ROUTE
-#define ROUTE_GEOM BC_GEOM
+// Раскладка объектов меняется реже адресов; если поменяется — extract() отбросит мусор (проверка точек).
+#define VOFF_ROUTE 0x40
+#define ROUTE_GEOM 0x90
 static int extract(uintptr_t obj) {
     pthread_mutex_lock(&g_mx);
     load_ranges();
@@ -169,7 +162,7 @@ static int extract(uintptr_t obj) {
         if (readable(vptr + VOFF_ROUTE, 8)) {
             uintptr_t fn = *(uintptr_t *)(vptr + VOFF_ROUTE);
             // getter должен лежать в коде libv4android (защита от мусора вместо объекта)
-            if (fn > g_base && fn < g_base + 0x14000000) {
+            if (bc_in_text(fn)) {
                 uintptr_t holder = ((uintptr_t (*)(uintptr_t))fn)(obj);
                 if (readable(holder, 8)) {
                     uintptr_t route = *(uintptr_t *)holder & 0x00FFFFFFFFFFFFFFull;
@@ -294,8 +287,9 @@ static void hook_clear(void *self) {
 }
 
 // Трамплин: 4 исходные инструкции + прыжок назад. Патч: LDR X16,#8; BR X16; .quad hook
-static void *make_hook(uintptr_t target, const uint32_t *expect, void *hook) {
-    if (memcmp((void *)target, expect, 16) != 0) { LOGW("prologue mismatch at %lx — другая версия 2GIS?", (unsigned long)target); return NULL; }
+static void *make_hook(uintptr_t target, void *hook) {
+    if (!target) return NULL;
+    if (!bc_hookable(target)) { LOGW("начало функции %lx не подходит для перехвата", (unsigned long)(target - g_base)); return NULL; }
     uint32_t *tr = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (tr == MAP_FAILED) { LOGW("mmap tramp failed"); return NULL; }
     memcpy(tr, (void *)target, 16);
@@ -313,7 +307,7 @@ static void *make_hook(uintptr_t target, const uint32_t *expect, void *hook) {
 
 static int find_cb(struct dl_phdr_info *i, size_t s, void *d) {
     (void)s; (void)d;
-    if (i->dlpi_name && strstr(i->dlpi_name, "libv4android.so")) { g_base = i->dlpi_addr; return 1; }
+    if (i->dlpi_name && strstr(i->dlpi_name, "libv4android.so")) { bc_lib_set(i); g_base = i->dlpi_addr; return 1; }
     return 0;
 }
 
@@ -323,26 +317,34 @@ static void *worker(void *arg) {
     if (!g_base) { LOGW("libv4android.so не загружена"); return NULL; }
     LOGI("libv4android base=%lx", (unsigned long)g_base);
     mkdir(g_dir, 0700);
-    { extern void bc_camera_start(uintptr_t, const char *); bc_camera_start(g_base, g_dir); }
-    orig_add = (fn2)make_hook(g_base + OFF_ADD_OBJECT, PRO_ADD, (void *)hook_add);
-    orig_repl = (fn2)make_hook(g_base + OFF_REPLACE_ALL, PRO_REPL, (void *)hook_repl);
-    orig_clear = (fn1)make_hook(g_base + OFF_CLEAR, PRO_CLEAR, (void *)hook_clear);
-    orig_remove = (fn2)make_hook(g_base + OFF_REMOVE, PRO_REMOVE, (void *)hook_remove);
-    {   // виртуальный метод: подменяем указатель в vtable (не код — надёжно и под трансляцией ARM)
-        uintptr_t slot = g_base + OFF_CREATE_SLOT;
-        if (*(uintptr_t *)slot == g_base + OFF_CREATE_FN) {
-            bc_orig_create = (void *)(g_base + OFF_CREATE_FN);
+    char cmd[256] = {0};
+    FILE *cf = fopen("/proc/self/cmdline", "r"); if (cf) { fread(cmd, 1, sizeof cmd - 1, cf); fclose(cf); }
+    int engine = strstr(cmd, "androidauto_engine") != NULL; // процесс движка Android Auto: ещё и камера
+    bc_addrs_t a;
+    unsigned got = bc_locate(g_dir, BC_ROUTE | (engine ? BC_CAMERA : 0), &a);
+    if (engine) {
+        extern void bc_camera_start(uintptr_t, const char *);
+        if (got & BC_CAMERA) bc_camera_start(a.clipper_vt, g_dir); else LOGW("камера движка не найдена");
+    }
+    orig_add = (fn2)make_hook(a.add, (void *)hook_add);
+    orig_repl = (fn2)make_hook(a.repl_all, (void *)hook_repl);
+    orig_clear = (fn1)make_hook(a.clear, (void *)hook_clear);
+    orig_remove = (fn2)make_hook(a.remove, (void *)hook_remove);
+    orig_repl1 = (fn3)make_hook(a.repl_one, (void *)hook_repl1);
+    if (a.create_slot) {   // виртуальный метод: подменяем указатель в vtable (не код — надёжно и под трансляцией ARM)
+        uintptr_t slot = a.create_slot, fn = *(uintptr_t *)slot;
+        if (bc_in_text(fn)) {
+            bc_orig_create = (void *)fn;
             uintptr_t page = slot & ~(uintptr_t)4095;
             if (mprotect((void *)page, 4096, PROT_READ | PROT_WRITE) == 0) {
                 *(uintptr_t *)slot = (uintptr_t)bc_create_stub;
                 mprotect((void *)page, 4096, PROT_READ);
                 LOGI("vtable hook create_zenith_route_data ok");
             } else LOGW("vtable mprotect failed");
-        } else LOGW("vtable slot mismatch: %lx", (unsigned long)(*(uintptr_t *)slot - g_base));
+        } else LOGW("vtable slot: %lx не код", (unsigned long)fn);
     }
-    orig_repl1 = (fn3)make_hook(g_base + OFF_REPLACE_ONE, PRO_REPLACE_ONE, (void *)hook_repl1);
-    LOGI("hooks: repl1=%p", (void *)orig_repl1);
-    LOGI("hooks: add=%p repl=%p clear=%p remove=%p", (void *)orig_add, (void *)orig_repl, (void *)orig_clear, (void *)orig_remove);
+    LOGI("hooks: add=%p repl=%p clear=%p remove=%p repl1=%p", (void *)orig_add, (void *)orig_repl, (void *)orig_clear,
+         (void *)orig_remove, (void *)orig_repl1);
     for (;;) { sleep(2); pthread_mutex_lock(&g_tab); publish_locked(); pthread_mutex_unlock(&g_tab); }
     return NULL;
 }

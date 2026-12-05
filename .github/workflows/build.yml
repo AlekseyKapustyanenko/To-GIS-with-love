@@ -37,7 +37,7 @@ jobs:
         working-directory: companion
         run: ./gradlew --no-daemon -q :wear:assembleRelease
 
-      - name: Patch kit (our code + libbcroute.so per profile)
+      - name: Patch kit (our code + libbcroute.so)
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: python3 patcher/patch.py kit
@@ -46,7 +46,7 @@ jobs:
         run: |
           mkdir -p dist
           cp companion/wear/build/outputs/apk/release/wear-release.apk dist/to-gis-with-love-wear.apk
-          zip -r dist/to-gis-with-love-patcher.zip patcher/patch.py patcher/profiles patcher/build/kit README.md LICENSE docs/PORTING.md
+          zip -r dist/to-gis-with-love-patcher.zip patcher/patch.py patcher/locate.py patcher/profiles patcher/build/kit README.md LICENSE docs/PORTING.md
 
       - uses: actions/upload-artifact@v4
         with:
