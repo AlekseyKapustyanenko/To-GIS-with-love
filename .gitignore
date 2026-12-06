@@ -36,3 +36,6 @@ companion/.kotlin/
 revanced/build/
 revanced/.gradle/
 revanced/.kotlin/
+
+# Заметки плагина handoff (локальные, не для публичного репозитория)
+.claude/handoff/
