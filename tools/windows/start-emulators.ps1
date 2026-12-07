@@ -75,7 +75,7 @@ Write-Host @'
 
 Sandbox подключается к этому adb-серверу через host.docker.internal:5037.
 Если из sandbox не видно устройств, разрешите порт в политике sandbox (на хосте):
-  sbx policy allow network --sandbox better-companierro localhost:5037
+  sbx policy allow network --sandbox <имя-sandbox> localhost:5037
 
 Сопряжение часов (эмулятор) с телефоном:
   * эмулятор телефона (-Phone): на телефоне войдите в Google-аккаунт, поставьте из Play "Wear OS by Google"

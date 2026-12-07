@@ -192,7 +192,7 @@
 - adb хоста: `adb -H host.docker.internal -P 5037`. Телефон — `emulator-5554` (1080×2400, ru-RU), часы —
   `emulator-5556` (454×454).
 - Запуск (на хосте): `tools\windows\start-emulators.cmd [-Phone] [-NoWear] [-ColdBoot] [-Wipe]`.
-  - SDK доступен через junction `E:\bc-android-tools`: в пути проекта пробел.
+  - SDK доступен через junction `<диск>:\bc-android-tools`: в пути проекта пробел.
   - Если эмулятор часов «offline» или завис: `-ColdBoot`.
 
 **Связь часов с телефоном**
