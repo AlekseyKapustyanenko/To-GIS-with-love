@@ -40,7 +40,11 @@ class PhoneListenerService : WearableListenerService() {
                 // Мы не запрашиваем картинки; если 2GIS всё же шлёт — отписываемся.
                 path.startsWith(Protocol.MAP_PUT) -> PhoneLink.send(this, Protocol.MAP_CANCEL)
                 path == Protocol.V4_LOCATION -> parseLocation(text())
-                path == Protocol.V4_ROUTE -> NavState.setRoute(Polyline.decode(text()).map { WorldPoint.of(it.first, it.second) })
+                path == Protocol.V4_ROUTE -> {
+                    // setprop log.tag.BC_RouteDump DEBUG — полилиния в лог (взять точки маршрута для теста)
+                    if (Log.isLoggable("BC_RouteDump", Log.DEBUG)) Log.d("BC_RouteDump", text())
+                    NavState.setRoute(Polyline.decode(text()).map { WorldPoint.of(it.first, it.second) })
+                }
             }
         } catch (t: Throwable) {
             Log.e(TAG, "onMessageReceived $path", t)

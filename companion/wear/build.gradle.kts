@@ -17,8 +17,8 @@ android {
         applicationId = "ru.dublgis.dgismobile"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1006
-        versionName = "0.3.2"
+        versionCode = 1007
+        versionName = "0.3.3"
         resValue("string", "tgwl_ver", "tgwl_ver_$versionCode")
     }
 
@@ -59,10 +59,13 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
+    // Ongoing Activity: значок приложения на циферблате во время навигации (как у таймера/музыки)
+    implementation("androidx.wear:wear-ongoing:1.0.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     // play-services тянут старый fragment; registerForActivityResult требует ≥ 1.3 (lint release)
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation(project(":render-common"))
+    testImplementation("junit:junit:4.13.2")
 }

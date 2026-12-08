@@ -173,6 +173,8 @@
     отменять**.
   - В режиме движка: `PhoneMapController.recenter(resetZoom = true)` — масштаб `scale()` к 16,86 плюс
     `/r/recenter`; при отдалении сначала масштаб, потом «Где я», при приближении наоборот (пауза 350 мс).
+- Во время навигации — ongoing-уведомление + Ongoing Activity (`nav/NavNotification`): значок внизу циферблата, тап
+  открывает карту; снимается по `stop-activity`.
 - Плашка с часами внизу, панель манёвра над ней. Иконки манёвров свои (`tools/icons/gen_icons.py`, Material
   Symbols).
 - Отладочные extras для `MainActivity`:
@@ -183,6 +185,10 @@
   | `--es route <encoded polyline 1e-6>` | тестовый маршрут |
   | `--ef heading <deg>` | подмена компаса |
   | `--es icon <ключ>` | показать панель манёвра |
+  | `--es me lat,lon` | подменить позицию (как будто прислал телефон; на эмуляторе fused GMS отдаёт Калифорнию, и `set-test-provider-location` её не перебивает) |
+
+- Линия маршрута: только остаток, пройденное не рисуем, как 2GIS (`nav/RouteProgress`, по своей позиции на часах; прогресс только
+  вперёд, новый маршрут — отсчёт заново).
 
 ---
 
@@ -284,6 +290,8 @@ adb -s emulator-5554 install -r out.apk
 **Отладочные свойства логов**
 - Телефон: `setprop log.tag.BC_Cam DEBUG` — камера каждого кадра.
 - Часы: `setprop log.tag.BC_NoOverlay DEBUG` — кадр без оверлея.
+- Часы: `setprop log.tag.BC_RouteDump DEBUG` — полилиния каждого `/bc/route` в лог (точки маршрута для теста; на эмуляторе
+  ходить по ним: телефон — `set-test-provider-location` раз в 1 с, часы — `--es me`).
 - Логи по тегам: `BC/PhoneMap`, `BC/RenderService`, `BC/RWLink`, `TGWL_Setup`.
 
 ---

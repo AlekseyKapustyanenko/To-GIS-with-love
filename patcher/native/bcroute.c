@@ -198,7 +198,10 @@ static unsigned g_seq; static int g_sentEmpty = 1; static uintptr_t g_shown; sta
 
 static int alive(int i) { return g_e[i].obj && __atomic_load_n((long *)(g_e[i].ctrl + 8), __ATOMIC_ACQUIRE) >= 0; }
 static void release(int i) {
-    uintptr_t c = g_e[i].ctrl; g_e[i].obj = 0; g_e[i].ctrl = 0;
+    uintptr_t c = g_e[i].ctrl;
+    // Новый маршрут (перестроение) аллокатор часто кладёт по адресу умершего: «уже показан» сбрасываем
+    if (g_e[i].obj == g_shown) g_shown = 0;
+    g_e[i].obj = 0; g_e[i].ctrl = 0;
     if (__atomic_fetch_sub((long *)(c + 16), 1, __ATOMIC_ACQ_REL) == 0) {
         void (**vt)(uintptr_t) = *(void (***)(uintptr_t))c;
         vt[4](c); // __on_zero_shared_weak: освободить control block
@@ -232,7 +235,10 @@ static void put_sp(void *sp) {
     if (!obj || !ctrl) return;
     int fr = -1;
     for (int i = 0; i < MAXE; i++) {
-        if (g_e[i].obj == obj) { g_e[i].seq = ++g_seq; return; }
+        if (g_e[i].obj == obj) {
+            if (g_e[i].ctrl == ctrl) { g_e[i].seq = ++g_seq; return; }
+            release(i); // тот же адрес, другой control block — это уже другой объект
+        }
         if (!g_e[i].obj && fr < 0) fr = i;
     }
     if (fr < 0) { int old = 0; for (int i = 1; i < MAXE; i++) if (g_e[i].seq < g_e[old].seq) old = i; release(old); fr = old; }
@@ -278,7 +284,9 @@ extern void bc_create_stub(void);
 __attribute__((visibility("hidden"))) void bc_observe_create(void *sp) {
     uintptr_t obj = sp ? *(uintptr_t *)sp : 0;
     if (!obj) return;
-    pthread_mutex_lock(&g_tab); put_sp(sp); LOGI("create_route_data obj=%lx", (unsigned long)obj); publish_locked(); pthread_mutex_unlock(&g_tab);
+    // Данные отрисовки пересоздаются, когда меняется геометрия (перестроение может прийти в тот же объект):
+    // читаем точки заново, одинаковые BcRoute.onRoute отбросит сам
+    pthread_mutex_lock(&g_tab); g_shown = 0; put_sp(sp); LOGI("create_route_data obj=%lx", (unsigned long)obj); publish_locked(); pthread_mutex_unlock(&g_tab);
 }
 
 static void hook_clear(void *self) {

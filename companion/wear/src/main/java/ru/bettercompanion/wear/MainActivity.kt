@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         map.setMyLocation(l.latitude, l.longitude, bearing, l.accuracy)
         frame.setMe(l.latitude, l.longitude)
         App.instance.prefetcher.onLocation(l.latitude, l.longitude, bearing)
+        onMeMoved(l.latitude, l.longitude, l.accuracy)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -207,6 +208,9 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         i?.getStringExtra("icon")?.let { k -> NavState.setManeuver(ru.bettercompanion.wear.nav.Maneuver(k, k, "", null, emptyList())) }
         // … --es route <encoded polyline 1e-6> — проверить линию маршрута без 2GIS
         i?.getStringExtra("route")?.let { r -> NavState.setRoute(ru.bettercompanion.wear.nav.Polyline.decode(r).map { WorldPoint.of(it.first, it.second) }) }
+        // … --es me lat,lon — подменить позицию (как будто её прислал телефон; свой GPS после этого не слушаем)
+        i?.getStringExtra("me")?.split(',')?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }
+            ?.let { (lat, lon) -> NavState.setPhoneLocation(lat, lon, null, null, 5f) }
     }
 
     // ---------------------------------------------------------------- режим: тайлы / карта с телефона
@@ -355,14 +359,34 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         map.setMyLocation(lat, lon, bearing, accuracy)
         frame.setMe(lat, lon)
         App.instance.prefetcher.onLocation(lat, lon, bearing)
+        onMeMoved(lat, lon, accuracy)
     }
 
     override fun onRoute(points: List<WorldPoint>) {
+        routeProgress.setRoute(points) // новый маршрут (в т.ч. перестроение) — отсчёт пройденного заново
+        drawRemainingRoute()
+        App.instance.prefetcher.onRoute(points)
+    }
+
+    // ---------------------------------------------------------------- остаток маршрута
+
+    private val routeProgress = ru.bettercompanion.wear.nav.RouteProgress()
+    private var meWorld: WorldPoint? = null
+    private var meAccuracy = 0f
+
+    private fun onMeMoved(lat: Double, lon: Double, accuracy: Float) {
+        meWorld = WorldPoint.of(lat, lon); meAccuracy = accuracy
+        if (NavState.route.size > 1) drawRemainingRoute()
+    }
+
+    /** Как в 2GIS: пройденное не рисуем, только остаток — от точки на линии напротив меня до финиша. */
+    private fun drawRemainingRoute() {
+        val s = routeProgress.split(meWorld, meAccuracy)
+        val points = s.points.subList(s.split, s.points.size)
         map.setRoute(points)
         // Пешеходный/ОТ-маршрут основного 2GIS — и поверх карты движка (сам движок умеет только авто)
         frame.setRoute(DoubleArray(points.size) { ru.bettercompanion.wear.map.Mercator.lat(points[it].y) },
             DoubleArray(points.size) { ru.bettercompanion.wear.map.Mercator.lon(points[it].x) })
-        App.instance.prefetcher.onRoute(points)
     }
 
     // ---------------------------------------------------------------- геолокация
