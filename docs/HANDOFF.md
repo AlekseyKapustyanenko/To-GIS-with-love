@@ -15,7 +15,7 @@
   - Без интернета карту рисует движок 2GIS на телефоне по офлайн-данным.
 - Репозиторий публичный: `github.com/AlekseyKapustyanenko/To-GIS-with-love`.
   - Релизы собирает CI по тегу `v*` (`.github/workflows/build.yml`).
-  - Последний релиз — **v0.3.3**, коммит `da85605`.
+  - Последний релиз — **v0.3.4**.
 - Установка для пользователя — только телефон, без ПК:
   - ReVanced Manager 2.6 → патч по URL `…/releases/latest/download/to-gis-with-love.json`;
   - патчим 2GIS ключом Manager;

@@ -5,7 +5,7 @@
         <service android:exported="false" android:foregroundServiceType="specialUse" android:name="ru.bettercompanion.render.phone.RenderService" android:process=":bcrender">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Renders the 2GIS map for the paired watch"/>
         </service>
-        <activity android:exported="false" android:name="ru.bettercompanion.watchsetup.WatchSetupActivity" android:process=":bcrender" android:label="To GIS with love" android:taskAffinity="ru.bettercompanion.watchsetup" android:theme="@android:style/Theme.DeviceDefault.Light" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="ru.bettercompanion.watchsetup.WatchSetupActivity" android:process=":bcrender" android:label="To GIS with love" android:taskAffinity="ru.bettercompanion.watchsetup" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"/>
         <!-- Ярлык «Часы · To GIS with love»: включается, только пока приложение на часах не установлено или устарело -->
         <activity-alias android:enabled="false" android:exported="true" android:label="Часы · To GIS with love" android:name="ru.bettercompanion.watchsetup.Launcher" android:targetActivity="ru.bettercompanion.watchsetup.WatchSetupActivity">
             <intent-filter>

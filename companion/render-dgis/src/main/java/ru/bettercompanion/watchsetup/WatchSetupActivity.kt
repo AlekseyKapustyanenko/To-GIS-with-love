@@ -24,7 +24,23 @@ import java.util.concurrent.Executors
  * Установка: ADB через Wi‑Fi (сопряжение по коду, который показывают часы). Обновление: по Bluetooth (Data Layer).
  */
 class WatchSetupActivity : Activity() {
+    /** Только опрос часов; отправка и установка — в [Jobs], они переживают экран. */
     private val io = Executors.newSingleThreadExecutor()
+
+    /**
+     * Отправка по Bluetooth и установка по ADB живут в процессе, а не в экране: экран можно закрыть и открыть снова
+     * (по уведомлению, после поворота на прошивках, которые всё же пересоздают окно) — он покажет ход работы,
+     * а запустить её второй раз не даст.
+     */
+    private object Jobs {
+        val worker = Executors.newSingleThreadExecutor()
+        @Volatile var btBusy = false
+        @Volatile var btText: String? = null
+        @Volatile var adbBusy = false
+        val adbLog = StringBuilder()
+        /** Открытый экран (главный поток). */
+        var ui: WatchSetupActivity? = null
+    }
     private lateinit var status: TextView
     private lateinit var logView: TextView
     private lateinit var updateCard: LinearLayout
@@ -45,6 +61,9 @@ class WatchSetupActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         title = "To GIS with love на часах"
+        // Edge-to-edge на всех версиях (на Android 15+ оно и так принудительное): вёрстка одна, отступы — по insets
+        window.setDecorFitsSystemWindows(false)
+        @Suppress("DEPRECATION") run { window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT }
         WatchSetup.cancelNotification(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20f), dp(16f), dp(20f), dp(24f)) }
         fun text(s: String, size: Float = 15f, bold: Boolean = false, color: Int = Color.rgb(0x22, 0x22, 0x22), parent: ViewGroup = col) =
@@ -58,7 +77,10 @@ class WatchSetupActivity : Activity() {
         }
 
         val bundled = WatchSetup.bundled(this)
-        text("To GIS with love ${bundled?.versionName ?: ""}", 20f, bold = true)
+        // Своя шапка вместо ActionBar: 2GIS собран под targetSdk 35+, на Android 15+ окно всегда edge-to-edge,
+        // и системная шапка с панелью состояния ложились поверх содержимого
+        text("To GIS with love на часах", 22f, bold = true).setPadding(0, dp(8f), 0, dp(2f))
+        text("Версия ${bundled?.versionName ?: ""}", 14f, color = Color.GRAY).setPadding(0, 0, 0, dp(6f))
         status = text("Ищу часы…", color = Color.DKGRAY)
 
         // Основной путь — обновление по Bluetooth: заметная карточка сверху, прогресс показывается прямо в ней.
@@ -101,15 +123,43 @@ class WatchSetupActivity : Activity() {
         text("После установки «Отладку по Wi‑Fi» на часах можно выключить.", 13f, color = Color.GRAY, parent = wifiBox)
         logView = text("", 13f, color = Color.rgb(0x44, 0x44, 0x44), parent = wifiBox).apply { typeface = Typeface.MONOSPACE }
 
-        setContentView(ScrollView(this).apply { setBackgroundColor(Color.WHITE); addView(col) })
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.WHITE); addView(col); clipToPadding = false }
+        // Отступы под панель состояния, навигацию, вырез и клавиатуру (adjustResize при edge-to-edge не работает)
+        scroll.setOnApplyWindowInsetsListener { v, insets ->
+            val t = android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime()
+            val i = insets.getInsets(t)
+            v.setPadding(i.left, i.top, i.right, i.bottom)
+            insets
+        }
+        setContentView(scroll)
+        // Тёмные значки на белом фоне; insetsController есть только после setContentView (до него — NPE)
+        val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(light, light)
+        Jobs.ui = this
+        showJobs()
         refresh()
     }
 
-    override fun onDestroy() { io.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { if (Jobs.ui === this) Jobs.ui = null; io.shutdownNow(); super.onDestroy() }
 
-    private fun log(s: String) = runOnUiThread { logView.append((if (logView.text.isEmpty()) "" else "\n") + s) }
+    /** Состояние фоновых работ → на экран (после открытия и при каждом изменении). */
+    private fun showJobs() {
+        Jobs.btText?.let { btLog.text = it; btLog.visibility = View.VISIBLE }
+        updateBtn.isEnabled = !Jobs.btBusy; updateBtn.alpha = if (Jobs.btBusy) 0.5f else 1f
+        synchronized(Jobs.adbLog) { logView.text = Jobs.adbLog.toString() }
+        installBtn.isEnabled = !Jobs.adbBusy
+        if (Jobs.adbBusy || Jobs.adbLog.isNotEmpty()) wifiExpanded = true
+        if (::updateCard.isInitialized) applyVisibility()
+    }
 
-    private fun btStatus(s: String) = runOnUiThread { btLog.text = s; btLog.visibility = View.VISIBLE }
+    private fun postJobs() = android.os.Handler(android.os.Looper.getMainLooper()).post { Jobs.ui?.showJobs() }
+
+    private fun log(s: String) {
+        synchronized(Jobs.adbLog) { Jobs.adbLog.append(if (Jobs.adbLog.isEmpty()) "" else "\n").append(s) }
+        postJobs()
+    }
+
+    private fun btStatus(s: String) { Jobs.btText = s; postJobs() }
 
     private fun applyVisibility() {
         val hasUpdate = outdated != null
@@ -140,14 +190,16 @@ class WatchSetupActivity : Activity() {
 
     private fun updateOverBluetooth() {
         val w = outdated ?: return
-        updateBtn.isEnabled = false; updateBtn.alpha = 0.5f
-        btStatus("Отправляю приложение на «${w.name}»…")
-        io.execute {
+        if (Jobs.btBusy) return
+        Jobs.btBusy = true
+        btStatus("Отправляю приложение на «${w.name}»… Это может занять пару минут.")
+        val app = applicationContext
+        Jobs.worker.execute {
             var err: String? = null
-            val ok = try { WatchSetup.sendOverDataLayer(this, w.id) } catch (e: Exception) { err = e.message; false }
+            val ok = try { WatchSetup.sendOverDataLayer(app, w.id) } catch (e: Exception) { err = e.message; false }
+            Jobs.btBusy = false
             btStatus(if (ok) "Отправлено. На часах: если попросят, включите «Установка неизвестных приложений», затем нажмите «Обновить»."
                      else "Не удалось отправить${err?.let { ": $it" } ?: ""}. Попробуйте ещё раз или установите по Wi‑Fi.")
-            runOnUiThread { updateBtn.isEnabled = true; updateBtn.alpha = 1f }
         }
     }
 
@@ -162,10 +214,12 @@ class WatchSetupActivity : Activity() {
         val conn = connAddr.text.toString().takeIf { it.isNotBlank() }?.let { hostPort(it) ?: return log("Адрес подключения: нужен вид IP:порт") }
         if (pair != null && code.length != 6) return log("Код сопряжения — 6 цифр")
         if (pair == null && conn == null) return log("Введите адрес и код сопряжения с экрана часов")
-        installBtn.isEnabled = false
-        io.execute {
+        if (Jobs.adbBusy) return
+        Jobs.adbBusy = true; postJobs()
+        val app = applicationContext
+        Jobs.worker.execute {
             try {
-                val adb = WatchAdb.get(this)
+                val adb = WatchAdb.get(app)
                 if (pair != null) {
                     log("Сопряжение с ${pair.first}:${pair.second}…")
                     if (!adb.pair(pair.first, pair.second, code)) throw IllegalStateException("часы отклонили код")
@@ -175,25 +229,25 @@ class WatchSetupActivity : Activity() {
                     val ok = if (conn != null) {
                         log("Подключаюсь к ${conn.first}:${conn.second}…"); adb.connect(conn.first, conn.second)
                     } else {
-                        log("Ищу часы в сети…"); adb.setHostAddress(pair!!.first); adb.connectTls(this, 20_000)
+                        log("Ищу часы в сети…"); adb.setHostAddress(pair!!.first); adb.connectTls(app, 20_000)
                     }
                     if (!ok) throw IllegalStateException("не удалось подключиться — введите «Адрес подключения» с экрана «Отладка по Wi‑Fi»")
                 }
                 val model = adb.exec("getprop ro.product.model").trim()
                 log("Подключено: $model. Устанавливаю…")
-                val res = adb.install(WatchSetup.apkFile(this), replaceIncompatible = true) { log(it) }
+                val res = adb.install(WatchSetup.apkFile(app), replaceIncompatible = true) { log(it) }
                 log(res)
                 if (res.startsWith("Success")) {
                     adb.exec("am start -n ${WatchAdb.PKG}/ru.bettercompanion.wear.MainActivity")
-                    WatchSetup.markInstalled(this)
+                    WatchSetup.markInstalled(app)
                     log("Готово: приложение открыто на часах.")
                 }
                 try { adb.disconnect() } catch (_: Exception) {}
             } catch (e: Exception) {
                 log("Ошибка: ${e.message ?: e.javaClass.simpleName}")
             } finally {
-                runOnUiThread { installBtn.isEnabled = true }
-                refresh()
+                Jobs.adbBusy = false; postJobs()
+                Jobs.ui?.let { a -> a.runOnUiThread { if (!a.isDestroyed) a.refresh() } }
             }
         }
     }
