@@ -44,7 +44,9 @@ import ru.bettercompanion.wear.map.MapView
 import ru.bettercompanion.wear.map.WorldPoint
 import ru.bettercompanion.wear.nav.Maneuver
 import ru.bettercompanion.wear.nav.NavState
+import ru.bettercompanion.wear.nav.HeadingCalibrator
 import ru.bettercompanion.wear.nav.PhoneLink
+import ru.bettercompanion.wear.nav.WristGaze
 
 class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
 
@@ -62,6 +64,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     private lateinit var menu: FrameLayout
     private lateinit var menuRotate: TextView
     private lateinit var menuMode: TextView
+    private lateinit var menuCalib: TextView
     private val prefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
     private lateinit var status: TextView
     private val ui = android.os.Handler(Looper.getMainLooper())
@@ -99,6 +102,8 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         if (NavState.phoneSendsLocation) return // патченный 2GIS присылает позицию сам
         Log.v(TAG, "location[$src] ${l.latitude},${l.longitude} acc=${l.accuracy}")
         val bearing = if (l.hasBearing()) l.bearing else null
+        feedCourse(bearing, if (l.hasSpeed()) l.speed else null,
+            if (l.hasBearingAccuracy()) l.bearingAccuracyDegrees else null)
         map.setMyLocation(l.latitude, l.longitude, bearing, l.accuracy)
         frame.setMe(l.latitude, l.longitude)
         App.instance.prefetcher.onLocation(l.latitude, l.longitude, bearing)
@@ -160,13 +165,49 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
                 if (d > 180) d -= 360f; if (d < -180) d += 360f
                 (smoothHeading + d * 0.2f + 360f) % 360f
             }
-            map.setHeading(smoothHeading)
-            frame.setHeading(smoothHeading)
+            calib.onCompass(smoothHeading, SystemClock.elapsedRealtime())
+            val shown = calib.apply(smoothHeading)
+            map.setHeading(shown)
+            frame.setHeading(shown)
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
 
     private var debugHeading: Float? = null
+
+    // ---------------------------------------------------------------- поправка компаса под позу руки
+
+    private val calib by lazy { HeadingCalibrator(prefs.getFloat("headingOffset", 0f), prefs.getInt("headingSamples", 0)) }
+
+    private fun feedCourse(course: Float?, speed: Float?, accuracy: Float?) {
+        if (!calib.onCourse(course, speed, accuracy, gaze.looking, SystemClock.elapsedRealtime())) return
+        Log.d(TAG, "heading offset ${"%.1f".format(calib.offset)}° (n=${calib.samples}, course=$course)")
+        prefs.edit().putFloat("headingOffset", calib.offset).putInt("headingSamples", calib.samples).apply()
+        updateMenu()
+    }
+
+    private fun resetCalibration() {
+        calib.reset()
+        prefs.edit().remove("headingOffset").remove("headingSamples").apply()
+        updateMenu()
+        Toast.makeText(this, "Поправка сброшена — подстроится на ходу", Toast.LENGTH_SHORT).show()
+    }
+
+    // ---------------------------------------------------------------- экран при навигации
+
+    /** Во время навигации экран не гаснет, пока часы подняты «посмотреть время»; опустил руку — обычный тайм-аут. */
+    private val gaze by lazy { WristGaze(sensors) { updateKeepScreen() } }
+    private var resumed = false
+
+    private fun syncGaze() {
+        if (resumed) gaze.start() else gaze.stop() // и для поправки компаса, не только для экрана
+        updateKeepScreen()
+    }
+
+    private fun updateKeepScreen() {
+        if (NavState.active && gaze.looking) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
 
     private fun startCompass() {
         if (debugHeading != null) return
@@ -178,6 +219,8 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        syncGaze()
         startCompass()
         map.requestFocus() // для rotary-ввода
         Link.listener = this
@@ -187,6 +230,8 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
 
     override fun onPause() {
         sensors.unregisterListener(compass)
+        resumed = false
+        syncGaze()
         ui.removeCallbacks(loop)
         Link.listener = null
         if (mode == Mode.PHONE) phone.stop()
@@ -261,6 +306,8 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         if (!::menuRotate.isInitialized) return
         menuRotate.text = if (map.courseUp) "↻  По направлению" else "↑  Север сверху"
         menuMode.text = modeText()
+        val o = Math.round(calib.offset)
+        menuCalib.text = if (calib.samples == 0) "∠  Поправка: учится" else "∠  Поправка ${if (o > 0) "+" else ""}$o° · сброс"
     }
 
     private val menuBack = object : androidx.activity.OnBackPressedCallback(false) {
@@ -343,9 +390,8 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
 
     override fun onNavigationActive(active: Boolean) {
         if (::phone.isInitialized) evaluate()
-        if (active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        syncGaze()
+        if (!active) {
             if (NavState.maneuver != null) {
                 headline.text = "Навигация завершена"
                 details.visibility = View.GONE
@@ -356,6 +402,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     }
 
     override fun onPhoneLocation(lat: Double, lon: Double, bearing: Float?, speed: Float?, accuracy: Float) {
+        feedCourse(bearing, speed, null)
         map.setMyLocation(lat, lon, bearing, accuracy)
         frame.setMe(lat, lon)
         App.instance.prefetcher.onLocation(lat, lon, bearing)
@@ -492,6 +539,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         item("◎  Найти меня") { findMe(); showMenu(false) }
         menuRotate = item("") { setRotation(!map.courseUp) }
         menuMode = item("") { choice = Choice.entries[(choice.ordinal + 1) % Choice.entries.size]; evaluate() }
+        menuCalib = item("") { resetCalibration() }
         menu.addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { marginStart = dp(34f); marginEnd = dp(34f) })
         root.addView(menu, FrameLayout.LayoutParams(-1, -1))
         return root
