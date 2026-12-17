@@ -44,7 +44,6 @@ import ru.bettercompanion.wear.map.MapView
 import ru.bettercompanion.wear.map.WorldPoint
 import ru.bettercompanion.wear.nav.Maneuver
 import ru.bettercompanion.wear.nav.NavState
-import ru.bettercompanion.wear.nav.HeadingCalibrator
 import ru.bettercompanion.wear.nav.PhoneLink
 import ru.bettercompanion.wear.nav.WristGaze
 
@@ -102,8 +101,6 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         if (NavState.phoneSendsLocation) return // патченный 2GIS присылает позицию сам
         Log.v(TAG, "location[$src] ${l.latitude},${l.longitude} acc=${l.accuracy}")
         val bearing = if (l.hasBearing()) l.bearing else null
-        feedCourse(bearing, if (l.hasSpeed()) l.speed else null,
-            if (l.hasBearingAccuracy()) l.bearingAccuracyDegrees else null)
         map.setMyLocation(l.latitude, l.longitude, bearing, l.accuracy)
         frame.setMe(l.latitude, l.longitude)
         App.instance.prefetcher.onLocation(l.latitude, l.longitude, bearing)
@@ -123,6 +120,8 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         phone.onDoubleTap = { findMe() }
         setRotation(prefs.getBoolean("rotate", true))
         onBackPressedDispatcher.addCallback(this, menuBack)
+        onBackPressedDispatcher.addCallback(this, calibBack) // добавлен позже — срабатывает первым
+        setHeadingOffset(prefs.getFloat("headingOffset", 0f))
         phone.onMessage = { text, tappable ->
             if (mode != Mode.PHONE || text == null) status.visibility = View.GONE
             else {
@@ -165,10 +164,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
                 if (d > 180) d -= 360f; if (d < -180) d += 360f
                 (smoothHeading + d * 0.2f + 360f) % 360f
             }
-            calib.onCompass(smoothHeading, SystemClock.elapsedRealtime())
-            val shown = calib.apply(smoothHeading)
-            map.setHeading(shown)
-            frame.setHeading(shown)
+            showHeading()
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
@@ -177,20 +173,68 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
 
     // ---------------------------------------------------------------- поправка компаса под позу руки
 
-    private val calib by lazy { HeadingCalibrator(prefs.getFloat("headingOffset", 0f), prefs.getInt("headingSamples", 0)) }
+    /**
+     * Часы, поднятые «посмотреть время», повёрнуты относительно направления ходьбы (на левой руке — влево на 30–60°).
+     * Поправку человек выставляет сам (экран калибровки); на экране направление = компас + поправка.
+     */
+    private var headingOffset = 0f
+    private lateinit var calibView: FrameLayout
+    private lateinit var calibValue: TextView
+    /** Поправка до входа в калибровку (назад — вернуть) и режим вращения карты, который включаем на время калибровки. */
+    private var calibPrev: Float? = null
+    private var calibPrevCourseUp = false
+    private var calibScroll = 0f
 
-    private fun feedCourse(course: Float?, speed: Float?, accuracy: Float?) {
-        if (!calib.onCourse(course, speed, accuracy, gaze.looking, SystemClock.elapsedRealtime())) return
-        Log.d(TAG, "heading offset ${"%.1f".format(calib.offset)}° (n=${calib.samples}, course=$course)")
-        prefs.edit().putFloat("headingOffset", calib.offset).putInt("headingSamples", calib.samples).apply()
+    private fun rawHeading(): Float? = debugHeading ?: smoothHeading.takeUnless { it.isNaN() }
+
+    private fun showHeading() {
+        val h = rawHeading()?.let { (it + headingOffset + 720f) % 360f }
+        map.setHeading(h); frame.setHeading(h)
+    }
+
+    private fun setHeadingOffset(deg: Float) {
+        headingOffset = ((deg % 360f) + 540f) % 360f - 180f
+        if (::calibValue.isInitialized) calibValue.text = offsetText()
+        showHeading()
+    }
+
+    private fun offsetText(): String { val o = Math.round(headingOffset); return if (o > 0) "+$o°" else "$o°" }
+
+    private fun startCalibration() {
+        showMenu(false)
+        calibPrev = headingOffset
+        calibPrevCourseUp = map.courseUp
+        map.courseUp = true; frame.rotateWithHeading = true // крутим карту, а не стрелку: улица должна встать вверх
+        calibScroll = 0f
+        calibValue.text = offsetText()
+        calibView.visibility = View.VISIBLE; calibView.bringToFront()
+        locate.visibility = View.GONE; clock.visibility = View.GONE; panel.alpha = 0f // кнопка меню, время и манёвр мешают «Готово»
+        calibBack.isEnabled = true
+    }
+
+    private fun finishCalibration(save: Boolean) {
+        val prev = calibPrev ?: return
+        calibPrev = null
+        if (save) prefs.edit().putFloat("headingOffset", headingOffset).apply() else setHeadingOffset(prev)
+        map.courseUp = calibPrevCourseUp; frame.rotateWithHeading = calibPrevCourseUp
+        calibView.visibility = View.GONE
+        locate.visibility = View.VISIBLE; clock.visibility = View.VISIBLE; panel.alpha = 1f
+        calibBack.isEnabled = false
         updateMenu()
     }
 
-    private fun resetCalibration() {
-        calib.reset()
-        prefs.edit().remove("headingOffset").remove("headingSamples").apply()
-        updateMenu()
-        Toast.makeText(this, "Поправка сброшена — подстроится на ходу", Toast.LENGTH_SHORT).show()
+    private val calibBack = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = finishCalibration(save = false)
+    }
+
+    /** Колёсико/безель в калибровке: по часовой — карта по часовой, ~3° на щелчок безеля Galaxy Watch. */
+    private fun calibRotary(e: android.view.MotionEvent): Boolean {
+        if (e.action != android.view.MotionEvent.ACTION_SCROLL || !e.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER)) return false
+        val k = android.view.ViewConfiguration.get(this).scaledVerticalScrollFactor
+        calibScroll += e.getAxisValue(android.view.MotionEvent.AXIS_SCROLL) * k / (128f * resources.displayMetrics.density) * 2f * CALIB_STEP
+        val steps = (calibScroll / CALIB_STEP).toInt() // целыми шагами: значение не «плывёт» дробями
+        if (steps != 0) { calibScroll -= steps * CALIB_STEP; setHeadingOffset(headingOffset + steps * CALIB_STEP) }
+        return true
     }
 
     // ---------------------------------------------------------------- экран при навигации
@@ -200,7 +244,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     private var resumed = false
 
     private fun syncGaze() {
-        if (resumed) gaze.start() else gaze.stop() // и для поправки компаса, не только для экрана
+        if (resumed && NavState.active) gaze.start() else gaze.stop()
         updateKeepScreen()
     }
 
@@ -247,7 +291,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         // … --ef heading 60 — подменить компас (в эмуляторе он всегда смотрит на север)
         if (i?.hasExtra("heading") == true) {
             debugHeading = i.getFloatExtra("heading", 0f); sensors.unregisterListener(compass)
-            map.setHeading(debugHeading); frame.setHeading(debugHeading)
+            showHeading()
         }
         // … --es icon <ключ 2GIS> — показать панель манёвра с этой иконкой (проверка ManeuverIcons)
         i?.getStringExtra("icon")?.let { k -> NavState.setManeuver(ru.bettercompanion.wear.nav.Maneuver(k, k, "", null, emptyList())) }
@@ -306,8 +350,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         if (!::menuRotate.isInitialized) return
         menuRotate.text = if (map.courseUp) "↻  По направлению" else "↑  Север сверху"
         menuMode.text = modeText()
-        val o = Math.round(calib.offset)
-        menuCalib.text = if (calib.samples == 0) "∠  Поправка: учится" else "∠  Поправка ${if (o > 0) "+" else ""}$o° · сброс"
+        menuCalib.text = "∠  Направление ${offsetText()}"
     }
 
     private val menuBack = object : androidx.activity.OnBackPressedCallback(false) {
@@ -358,6 +401,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     }
 
     override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        if (calibPrev != null && calibRotary(ev)) return true
         if (mode == Mode.PHONE && phone.onRotary(ev)) return true
         return super.dispatchGenericMotionEvent(ev)
     }
@@ -402,7 +446,6 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     }
 
     override fun onPhoneLocation(lat: Double, lon: Double, bearing: Float?, speed: Float?, accuracy: Float) {
-        feedCourse(bearing, speed, null)
         map.setMyLocation(lat, lon, bearing, accuracy)
         frame.setMe(lat, lon)
         App.instance.prefetcher.onLocation(lat, lon, bearing)
@@ -539,14 +582,50 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         item("◎  Найти меня") { findMe(); showMenu(false) }
         menuRotate = item("") { setRotation(!map.courseUp) }
         menuMode = item("") { choice = Choice.entries[(choice.ordinal + 1) % Choice.entries.size]; evaluate() }
-        menuCalib = item("") { resetCalibration() }
+        menuCalib = item("") { startCalibration() }
         menu.addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { marginStart = dp(34f); marginEnd = dp(34f) })
         root.addView(menu, FrameLayout.LayoutParams(-1, -1))
+        root.addView(buildCalibration(), FrameLayout.LayoutParams(-1, -1))
         return root
+    }
+
+    /** Экран калибровки поверх карты: подсказка, значение, ↺/↻ (для часов без колёсика), сброс и «Готово». */
+    private fun buildCalibration(): View {
+        calibView = FrameLayout(this).apply { visibility = View.GONE; elevation = dp(8f).toFloat(); isClickable = true }
+        fun pill(text: String, size: Float, onClick: () -> Unit) = TextView(this).apply {
+            this.text = text; setTextColor(Color.WHITE); textSize = size; gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+            background = GradientDrawable().apply { cornerRadius = dp(20f).toFloat(); setColor(Color.argb(225, 0x2C, 0x2E, 0x33)) }
+            setOnClickListener { onClick() }
+        }
+        val hint = TextView(this).apply {
+            text = "Встаньте лицом вдоль улицы.\nПоверните карту: улица вверх"
+            setTextColor(Color.WHITE); textSize = 11f; gravity = Gravity.CENTER
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            background = GradientDrawable().apply { cornerRadius = dp(14f).toFloat(); setColor(Color.argb(200, 0x1F, 0x20, 0x24)) }
+        }
+        calibView.addView(hint, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = dp(26f); marginStart = dp(30f); marginEnd = dp(30f) })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        // Стрелки — куда повернётся карта (поправка растёт → карта против часовой)
+        row.addView(pill("↺", 24f) { setHeadingOffset(headingOffset + 5f) })
+        calibValue = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 20f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setShadowLayer(dp(3f).toFloat(), 0f, 0f, Color.BLACK)
+            setOnClickListener { setHeadingOffset(0f) } // тап по числу — сброс
+        }
+        row.addView(calibValue, LinearLayout.LayoutParams(dp(64f), -2))
+        row.addView(pill("↻", 24f) { setHeadingOffset(headingOffset - 5f) })
+        calibView.addView(row, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(56f) })
+        calibView.addView(pill("Готово", 13f) { finishCalibration(save = true) },
+            FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(16f) })
+        // Тап мимо кнопок ничего не делает (калибровка перехватывает касания, карту в это время не двигаем)
+        return calibView
     }
 
     companion object {
         private const val TAG = "BC/MainActivity"
+        /** Шаг поправки направления колёсиком, градусы. */
+        private const val CALIB_STEP = 3f
         /** Масштаб «несколько кварталов» тайловой карты: с ним она открывается, к нему возвращает «Найти меня». */
         private const val DEFAULT_ZOOM = 15.0
 
