@@ -38,7 +38,7 @@ import kotlin.math.sin
 class MapView(context: Context) : View(context) {
 
     // ---------- камера ----------
-    private var cx = Mercator.x(37.6208)   // Москва по умолчанию
+    private var cx = Mercator.x(37.6208)   // Москва — только при самом первом запуске (дальше — startAt)
     private var cy = Mercator.y(55.7539)
     private var zoom = 15.0
     private var targetZoom = 15.0
@@ -168,12 +168,19 @@ class MapView(context: Context) : View(context) {
 
     // =================================================================== API
 
+    /** Где открыть карту до первого фикса (последняя известная позиция); слежение не выключает. */
+    fun startAt(lat: Double, lon: Double) {
+        cx = Mercator.x(lon); cy = Mercator.y(lat); invalidate()
+    }
+
     fun setMyLocation(lat: Double, lon: Double, bearing: Float?, accuracyM: Float) {
         val p = WorldPoint.of(lat, lon)
+        val first = me == null
         me = p
         meBearing = bearing
         meAccuracyM = accuracyM
-        if (follow && fly == null) animateCenterTo(p)
+        // Первый фикс — сразу на место: пролёт от последней сохранённой позиции (или Москвы) через полкарты не нужен
+        if (follow && fly == null) { if (first) { animating = false; cx = p.x; cy = p.y } else animateCenterTo(p) }
         updateTargetRotation()
         invalidate()
     }

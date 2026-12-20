@@ -42,6 +42,7 @@ import ru.bettercompanion.render.wear.PhoneMapController
 import ru.bettercompanion.wear.map.MapKit
 import ru.bettercompanion.wear.map.MapView
 import ru.bettercompanion.wear.map.WorldPoint
+import ru.bettercompanion.wear.map.Mercator
 import ru.bettercompanion.wear.nav.Maneuver
 import ru.bettercompanion.wear.nav.NavState
 import ru.bettercompanion.wear.nav.PhoneLink
@@ -110,6 +111,13 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
+        // До первого фикса — последняя известная позиция, а не Москва
+        val lastLat = prefs.getString("lastLat", null)?.toDoubleOrNull()
+        val lastLon = prefs.getString("lastLon", null)?.toDoubleOrNull()
+        if (lastLat != null && lastLon != null) map.startAt(lastLat, lastLon)
+        registerReceiver(screenReceiver, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+        })
         map.onFollowChanged = { updateLocate() }
         map.onLongPress = { toggleRotation() }
         map.onDoubleTap = { findMe() }
@@ -136,6 +144,40 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
         val need = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS)
             .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) permissions.launch(need.toTypedArray())
+    }
+
+    // ---------------------------------------------------------------- экран погас — «найти меня» при включении
+
+    /** Экран гас с тех пор, как мы последний раз были на экране. */
+    private var slept = false
+    /** Карта в этот момент не следила за мной (её сдвинули пальцем). */
+    private var lostOnSleep = false
+    private fun following() = if (mode == Mode.PHONE) phoneFollow else map.follow
+
+    /**
+     * Прокрутили карту, опустили руку, подняли — снова показываем себя: после паузы место, куда смотрели,
+     * обычно уже не нужно, а вернуть слежение — лишний двойной тап на ходу. Если не трогали — слежение и так идёт.
+     */
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_SCREEN_OFF -> if (!slept) { slept = true; if (resumed) lostOnSleep = !following() }
+                Intent.ACTION_SCREEN_ON -> if (resumed) wake()
+            }
+        }
+    }
+
+    private fun wake() {
+        if (!slept) return
+        slept = false
+        val lost = lostOnSleep
+        lostOnSleep = false
+        if (lost && calibPrev == null) { Log.i(TAG, "screen back on, map was moved — find me"); findMe() }
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     override fun onStart() {
@@ -264,6 +306,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     override fun onResume() {
         super.onResume()
         resumed = true
+        wake()
         syncGaze()
         startCompass()
         map.requestFocus() // для rotary-ввода
@@ -273,6 +316,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     }
 
     override fun onPause() {
+        lostOnSleep = !following() // экран может погаснуть уже после паузы
         sensors.unregisterListener(compass)
         resumed = false
         syncGaze()
@@ -416,6 +460,7 @@ class MainActivity : ComponentActivity(), NavState.Listener, Link.Listener {
     }
 
     override fun onStop() {
+        meWorld?.let { prefs.edit().putString("lastLat", Mercator.lat(it.y).toString()).putString("lastLon", Mercator.lon(it.x).toString()).apply() }
         NavState.removeListener(this)
         stopLocation()
         super.onStop()

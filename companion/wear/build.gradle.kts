@@ -17,8 +17,8 @@ android {
         applicationId = "ru.dublgis.dgismobile"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1011
-        versionName = "0.3.7"
+        versionCode = 1012
+        versionName = "0.3.8"
         resValue("string", "tgwl_ver", "tgwl_ver_$versionCode")
     }
 
