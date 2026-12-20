@@ -327,6 +327,12 @@ adb -s emulator-5554 install -r out.apk
   apktool держать на диске sandbox.
 - GitHub: пуш и `gh` работают через прокси sandbox. `gh auth status` показывает «not logged in» — это нормально.
 - Задача CI `build` на теге `v*` сама создаёт релиз: `.rvp`, `.json` для Manager, `wear.apk` и zip патчера.
+- **Новый релиз:** поднять `versionCode`/`versionName` в `companion/wear/build.gradle.kts` и дописать сверху
+  раздел `## X.Y.Z — дата` в `CHANGELOG.md`. CI на теге берёт этот раздел в описание релиза и в `description`
+  `.json` для Manager и падает, если раздела нет или тег не совпадает с versionName. Тот же CHANGELOG при сборке
+  `render-dgis` превращается в `ChangelogData` (задача `changelogSrc`): после обновления патча 2GIS показывает
+  уведомление «Что нового» (`WhatsNew`, версия запоминается в prefs `tgwl/seenVersion`), а экран установки на
+  часы — раздел «Что нового».
 
 ---
 

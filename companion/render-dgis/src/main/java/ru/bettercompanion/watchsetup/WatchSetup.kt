@@ -73,29 +73,42 @@ object WatchSetup {
     }
 
     private fun check(ctx: Context, attempt: Int) {
-        val b = bundled(ctx) ?: return
-        val ws = try { watches(ctx) } catch (e: Exception) { Log.w(TAG, "nodes: $e"); return }
+        // «Что нового» — и без приложения для часов в APK (патч через CLI без опции)
+        val news = try { WhatsNew.pending(ctx) } catch (e: Throwable) { Log.w(TAG, "changelog: $e"); emptyList() }
+        val b = bundled(ctx)
+        val ws = if (b == null) emptyList() else try { watches(ctx) } catch (e: Exception) { Log.w(TAG, "nodes: $e"); if (news.isEmpty()) return; emptyList() }
         if (ws.any { it.version != null }) markInstalled(ctx)
         val missing = ws.firstOrNull { it.version == null }
-        val old = ws.firstOrNull { it.version != null && it.version < b.versionCode }
-        setLauncher(ctx, missing != null || old != null || ws.isEmpty() && !installedSomewhere(ctx))
-        val w = missing ?: old ?: return
+        val old = ws.firstOrNull { b != null && it.version != null && it.version < b.versionCode }
+        if (b != null) setLauncher(ctx, missing != null || old != null || ws.isEmpty() && !installedSomewhere(ctx))
+        val prefs = ctx.getSharedPreferences("tgwl", Context.MODE_PRIVATE)
         // Не напоминать чаще раза в сутки об одном и том же
+        val w = (missing ?: old)?.takeIf { w ->
+            prefs.getString("notified", null) != "${w.id}:${w.version}:${b?.versionCode}" ||
+                System.currentTimeMillis() - prefs.getLong("notifiedAt", 0) >= 86_400_000
+        }
+        if (w == null && news.isEmpty()) return
         // При первом запуске 2GIS через 20 с пользователь ещё в онбординге и не разрешил уведомления: напоминание
         // молча пропало бы и засчиталось. Ждём разрешения (проверка раз в минуту, до получаса)
         if (!ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
             if (attempt < 30) schedule(ctx, 60_000, attempt + 1)
             return
         }
-        val prefs = ctx.getSharedPreferences("tgwl", Context.MODE_PRIVATE)
-        val key = "${w.id}:${w.version}:${b.versionCode}"
-        if (prefs.getString("notified", null) == key && System.currentTimeMillis() - prefs.getLong("notifiedAt", 0) < 86_400_000) return
-        prefs.edit().putString("notified", key).putLong("notifiedAt", System.currentTimeMillis()).apply()
-        val (title, text) = if (w.version == null)
-            "Карта 2GIS на часах «${w.name}»" to "Нажмите, чтобы установить To GIS with love на часы"
-        else
-            "Обновление для часов «${w.name}»" to "To GIS with love ${b.versionName}: нажмите, чтобы обновить"
-        notify(ctx, title, text)
+        if (w != null) prefs.edit().putString("notified", "${w.id}:${w.version}:${b?.versionCode}").putLong("notifiedAt", System.currentTimeMillis()).apply()
+        if (news.isNotEmpty()) WhatsNew.markSeen(ctx)
+        val ver = WhatsNew.current?.version ?: b?.versionName ?: ""
+        val action = when {
+            w == null -> null
+            w.version == null -> "Нажмите, чтобы установить To GIS with love на часы «${w.name}»"
+            else -> "Нажмите, чтобы обновить приложение на часах «${w.name}»"
+        }
+        val (title, text) = when {
+            news.isNotEmpty() -> "To GIS with love обновлён до $ver" to (action ?: "Что нового — нажмите, чтобы посмотреть")
+            w!!.version == null -> "Карта 2GIS на часах «${w.name}»" to "Нажмите, чтобы установить To GIS with love на часы"
+            else -> "Обновление для часов «${w.name}»" to "To GIS with love ${b?.versionName}: нажмите, чтобы обновить"
+        }
+        val big = if (news.isEmpty()) null else listOfNotNull(action, WhatsNew.format(news)).joinToString("\n\n")
+        notify(ctx, title, text, big)
     }
 
     /** Ярлык в лаунчере телефона — пока есть что ставить на часы (уведомление можно смахнуть). */
@@ -112,15 +125,17 @@ object WatchSetup {
     private fun installedSomewhere(ctx: Context) = ctx.getSharedPreferences("tgwl", Context.MODE_PRIVATE).getBoolean("installed", false)
     fun markInstalled(ctx: Context) = ctx.getSharedPreferences("tgwl", Context.MODE_PRIVATE).edit().putBoolean("installed", true).apply()
 
-    private fun notify(ctx: Context, title: String, text: String) {
+    private fun notify(ctx: Context, title: String, text: String, big: String? = null) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(NOTIF_CHANNEL, "Приложение для часов", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(NOTIF_CHANNEL, "To GIS with love", NotificationManager.IMPORTANCE_DEFAULT))
         val pi = PendingIntent.getActivity(ctx, 0, Intent(ctx, WatchSetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(ctx, NOTIF_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title).setContentText(text)
-            .setContentIntent(pi).setAutoCancel(true).build()
+            .setContentIntent(pi).setAutoCancel(true)
+            .apply { if (big != null) style = Notification.BigTextStyle().bigText(big) }
+            .build()
         try { nm.notify(NOTIF_ID, n) } catch (e: SecurityException) { Log.w(TAG, "notify: $e") }
     }
 

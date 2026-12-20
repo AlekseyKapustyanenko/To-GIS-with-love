@@ -56,14 +56,22 @@ jobs:
           cp patcher/build/to-gis-with-love.rvp dist/
           # Описание патча для ReVanced Manager («Добавить патчи» → «Ввести URL»): ссылка на
           # releases/latest/download/to-gis-with-love.json всегда ведёт на последний релиз
+          # Описание релиза — раздел версии из CHANGELOG.md; без него (или при чужой версии в теге) релиз не выпускаем
           python3 - <<'PY'
-          import json, os, datetime
+          import json, os, re, sys, datetime
           ver = dict(l.strip().split("=", 1) for l in open("patcher/build/kit/wear.properties") if "=" in l)["versionName"]
           repo, tag = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"]
+          m = re.search(r"^## " + re.escape(ver) + r"\b.*?\n(.*?)(?=^## |\Z)", open("CHANGELOG.md", encoding="utf-8").read(), re.M | re.S)
+          # Строки-продолжения пунктов (с отступом) склеиваем: в релизах GitHub перевод строки — это разрыв
+          notes = re.sub(r"\n[ \t]+(?=\S)", " ", m.group(1)).strip() if m else ""
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              if tag != "v" + ver: sys.exit(f"тег {tag}, а версия приложения для часов {ver}")
+              if not notes: sys.exit(f"в CHANGELOG.md нет раздела ## {ver}")
+          open("release-notes.md", "w", encoding="utf-8").write(notes + "\n")
           json.dump({
               "version": ver,
               "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
-              "description": "To GIS with love " + ver,
+              "description": notes or "To GIS with love " + ver,
               "download_url": f"https://github.com/{repo}/releases/download/{tag}/to-gis-with-love.rvp",
           }, open("dist/to-gis-with-love.json", "w"), ensure_ascii=False, indent=2)
           PY
@@ -79,4 +87,5 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: release-notes.md
           files: dist/*

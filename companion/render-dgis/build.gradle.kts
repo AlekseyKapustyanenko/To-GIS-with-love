@@ -19,7 +19,7 @@ android {
         versionName = "embed"
     }
     // Kotlin не умеет exclude в srcDirs — копируем исходники render-phone без UI/NotificationListener
-    sourceSets["main"].java.srcDirs("src/main/java", layout.buildDirectory.dir("phone-src"))
+    sourceSets["main"].java.srcDirs("src/main/java", layout.buildDirectory.dir("phone-src"), layout.buildDirectory.dir("changelog-src"))
     sourceSets["main"].aidl.srcDirs("../render-phone/src/main/aidl")
     buildFeatures { aidl = true; buildConfig = true }
     buildTypes {
@@ -49,4 +49,48 @@ val phoneSrc by tasks.registering(Sync::class) {
     exclude("**/DebugActivity.kt", "**/DgisNotificationWatcher.kt", "**/NavRelay.kt")
     into(layout.buildDirectory.dir("phone-src"))
 }
-tasks.matching { it.name.startsWith("compile") || it.name.startsWith("pre") }.configureEach { dependsOn(phoneSrc) }
+
+// CHANGELOG.md → ru.bettercompanion.watchsetup.ChangelogData: «Что нового» на телефоне после обновления (WhatsNew).
+// Ресурсы этого модуля в 2GIS не попадают (вшивается только код), поэтому текст — строковыми константами.
+val changelogSrc by tasks.registering {
+    val src = rootProject.file("../CHANGELOG.md")
+    val out = layout.buildDirectory.dir("changelog-src")
+    inputs.file(src)
+    outputs.dir(out)
+    doLast {
+        val head = Regex("""^## (\d+(?:\.\d+)*)\s*(?:—|-)\s*(\S.*)$""")
+        val entries = mutableListOf<Triple<String, String, MutableList<String>>>()
+        for (line in src.readLines()) {
+            val m = head.find(line.trim())
+            when {
+                m != null -> entries += Triple(m.groupValues[1], m.groupValues[2].trim(), mutableListOf())
+                line.startsWith("## ") -> entries += Triple("", "", mutableListOf()) // не версия — пропускаем раздел
+                entries.isNotEmpty() -> entries.last().third += line
+            }
+        }
+        fun plain(s: String) = s.replace(Regex("""[`*]"""), "")
+        fun body(lines: List<String>): String {
+            val r = StringBuilder()
+            for (l in lines) {
+                val t = l.trim()
+                when {
+                    t.isEmpty() -> continue
+                    t.startsWith("### ") -> r.append(if (r.isEmpty()) "" else "\n").append(plain(t.removePrefix("### ")) + ":")
+                    t.startsWith("- ") -> r.append(if (r.isEmpty()) "" else "\n").append("• ").append(plain(t.removePrefix("- ")))
+                    else -> r.append(if (r.isEmpty()) "" else if (l.startsWith(" ")) " " else "\n").append(plain(t))
+                }
+            }
+            return r.toString()
+        }
+        fun lit(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+        val rows = entries.filter { it.first.isNotEmpty() }.joinToString(",\n") { (v, d, ls) ->
+            "        {${lit(v)}, ${lit(d)}, ${lit(body(ls))}}"
+        }
+        val dir = out.get().asFile.resolve("ru/bettercompanion/watchsetup").apply { mkdirs() }
+        dir.resolve("ChangelogData.java").writeText(
+            "package ru.bettercompanion.watchsetup;\n\n// Сгенерировано из CHANGELOG.md (render-dgis/build.gradle.kts)\n" +
+            "final class ChangelogData {\n    private ChangelogData() {}\n    /** {версия, дата, текст}; новые сверху. */\n" +
+            "    static final String[][] ENTRIES = {\n$rows\n    };\n}\n", Charsets.UTF_8)
+    }
+}
+tasks.matching { it.name.startsWith("compile") || it.name.startsWith("pre") }.configureEach { dependsOn(phoneSrc, changelogSrc) }

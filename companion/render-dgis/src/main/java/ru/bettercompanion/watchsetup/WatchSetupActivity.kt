@@ -103,6 +103,32 @@ class WatchSetupActivity : Activity() {
         updateCard.addView(updateBtn)
         btLog = text("", 14f, color = Color.rgb(0x33, 0x33, 0x33), parent = updateCard).apply { visibility = View.GONE }
 
+        // Что нового: последняя версия раскрыта, остальные — под ссылкой
+        WhatsNew.current?.let { cur ->
+            val news = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.rgb(0xF4, 0xF5, 0xF7), 16f)
+                setPadding(dp(16f), dp(10f), dp(16f), dp(12f))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) }
+            }
+            col.addView(news)
+            text("Что нового в ${cur.version}", 17f, bold = true, parent = news)
+            text(cur.text, 14f, color = Color.rgb(0x33, 0x33, 0x33), parent = news)
+            val older = WhatsNew.all.drop(1)
+            if (older.isNotEmpty()) {
+                val box = TextView(this).apply {
+                    text = older.joinToString("\n\n") { "${it.version} — ${it.date}\n${it.text}" }
+                    textSize = 14f; setTextColor(Color.rgb(0x55, 0x55, 0x55)); visibility = View.GONE
+                    setPadding(0, dp(6f), 0, dp(6f))
+                }
+                text("Предыдущие версии ›", 15f, color = ACCENT, parent = news).apply {
+                    setPadding(0, dp(10f), 0, dp(4f))
+                    setOnClickListener { box.visibility = View.VISIBLE; visibility = View.GONE }
+                }
+                news.addView(box)
+            }
+        }
+
         // Установка по Wi‑Fi — для первой установки; при доступном обновлении свёрнута под ссылкой.
         wifiToggle = text("Не получается? Установить по Wi‑Fi ›", 15f, color = ACCENT).apply {
             visibility = View.GONE; setPadding(0, dp(14f), 0, dp(14f))
